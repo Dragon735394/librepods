@@ -53,12 +53,21 @@ jobs:
           export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           image="system-images;android-36;google_apis;x86_64"
           sdkmanager "$image"
-          echo no | avdmanager create avd -n updateCheck -k "$image"
-          emulator -avd updateCheck -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          export ANDROID_USER_HOME="$HOME/.android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd -f -n updatecheck -k "$image" -d pixel_6
+          avdmanager list avd
+          ini=$(find "$HOME" "$RUNNER_TEMP" -iname updatecheck.ini -print -quit 2>/dev/null || true)
+          if [[ -n "$ini" ]]; then export ANDROID_AVD_HOME="$(dirname "$ini")"; fi
+          emulator -list-avds | grep updatecheck
+          emulator -avd updatecheck -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader > "$RUNNER_TEMP/emulator.log" 2>&1 &
           emulator_pid=$!
           trap 'kill "$emulator_pid" || true; tail -20 "$RUNNER_TEMP/emulator.log"' EXIT
-          adb wait-for-device
-          until [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; do sleep 3; done
+          adb start-server
+          for i in {1..90}; do kill -0 "$emulator_pid" || exit 1; if adb devices | grep -q emulator; then break; fi; sleep 2; done
+          timeout 90 adb wait-for-device
+          until [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; do kill -0 "$emulator_pid" || exit 1; sleep 3; done
           pkg=me.kavishdevar.librepods
           adb install fixture.apk
           adb shell run-as "$pkg" touch h2-update-marker
