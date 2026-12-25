@@ -64,6 +64,8 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.collectAsState
+import me.kavishdevar.librepods.services.ConnectionTrace
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -227,6 +229,15 @@ fun TroubleshootingScreen() {
                 .padding(horizontal = 16.dp)
         ) {
             Spacer(modifier = Modifier.height(topPadding))
+
+            val trace by ConnectionTrace.history.collectAsState()
+            Text("HyperOS · Connection trace (no root)", color = textColor, fontWeight = FontWeight.Bold)
+            Text(
+                text = trace.joinToString("\n").ifEmpty { "No service events in this process yet" },
+                color = textColor,
+                fontSize = 14.sp,
+                modifier = Modifier.padding(vertical = 12.dp)
+            )
 
             Text(
                 text = stringResource(R.string.saved_logs),
