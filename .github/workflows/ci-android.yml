@@ -18,9 +18,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - run: |
-          ls "$ANDROID_HOME/platforms" "$ANDROID_HOME/ndk" "$ANDROID_HOME/cmake"
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --list | grep -E 'platforms;android-37|ndk;30\.' || true
+      - name: Use preinstalled stable NDK and CMake instead of preview toolchain
+        run: sed -i 's/30.0.14904198/30.0.16248370/g; s/3.22.1/3.31.5/g' android/app/build.gradle.kts
       - run: bash gradlew :app:assembleFossDebug --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx4g -Pandroid.injected.build.abi=arm64-v8a
         working-directory: android
       - uses: actions/upload-artifact@v4
