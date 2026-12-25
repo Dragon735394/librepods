@@ -1,45 +1,42 @@
-# LibrePods for stock HyperOS
+# LibrePods H3 · HyperOS
 
-The hyperos branch builds a FOSS diagnostic app. The main branch tracks upstream.
-Only install LibrePods-HyperOS-H2 from the signed APK workflow. H2-signing-inputs
-contains ephemeral Android debug builds that are unsuitable for updates.
+Use only the signed **LibrePods-HyperOS-H3** artifact. The build job's inputs
+carry ephemeral certificates. H3 updates the installed H2 package in place.
+The stock full screen remains active when AACP connects. The H3 dashboard
+replaces the disconnected screen for devices that used the compatibility bypass.
 
-## Check a device
+## BLE test on the phone
 
-Start music, open Troubleshooting and check the newest event at the top.
-Retry connection rechecks the A2DP route and cached service UUIDs.
-A 10-second watchdog closes a pending control socket. Look for a timeout,
-the result of close and whether connect actually returned. If the OS never
-unblocks it, overlapping attempts stay disabled to avoid accumulating threads.
-Opening the case nearby can show a BLE preview for up to 15 seconds.
-This is the latest matching advertisement from any nearby device. It uses
-upstream's approximate public-field decoder, which may misread new models.
-It never authorizes automatic actions.
+- Open the case nearby. H3 accepts Apple proximity frames for 3620 and 3020.
+  The only nearby source previews automatically. Choose a source manually for
+  notifications, playback or recording. IDs identify temporary broadcasts,
+  not verified ownership. When an address changes, select the source again.
+- Signal strength is the median of up to nine samples. Readings are per source
+  and in memory until service exit. Missing charge preserves the last reading
+  with its age. Two agreeing readings with case context establish a new case
+  level. A dash for the lid means no reliable case information.
+- Playback control defaults off. Enable only on your own source and audio route.
+  Start with both earbuds worn. Three samples confirm a change. Resume requires
+  a recent app pause request (30 seconds). It cannot prove which player received
+  the command or distinguish every manual intervention.
+- Select one source and use Troubleshooting to start recording. Tap action
+  markers, stop and export CSV. Up to 1800 rows plus the connection trace.
+  Public bytes 2–10 are retained, never device addresses or private payloads.
+  Check left-only and right-only wearing, then both in the case with lid open
+  and shut. A numeric socket code is included if Android provides one.
+- L2CAP failure is still possible. BLE mode does not enable ANC controls.
 
-## Preserve the signing identity
+## Update process
 
-Keep both private signing files outside Git. Never attach them to an issue,
-workflow, pull request, public link or artifact. Back them up separately.
-The signer script pins the SHA-256 of the public certificate. Use Android
-Build Tools 36 and JDK 21. Point KEY_DIR at the private folder, APKSIGNER_JAR
-at lib/apksigner.jar and AAPT2 at aapt2 in the build tools.
-
-1. Review the commit and obtain both input APKs from one trusted build run.
-   Check the application ID and increasing version codes. The workflow uses
-   200000000 + 2 * run number + offset. Keep its workflow identity or explicitly
-   raise the base before resetting the run count. Never reuse an old version.
-2. Outside the checkout, sign input-0.apk using bash tools/sign-hyperos.sh
-   with the output fixture.apk and the previous official HyperOS signed APK
-   as the third argument. Only for the initial baseline use - instead.
-   Sign input-1.apk with the same script, output LibrePods-H2.apk and prior
-   fixture.apk. Use version-specific release names when making the next release.
-3. Use bsdiff from each original input to its signed output. Base64 encode
-   the fixture delta into distribution/fixture.b64 and the installable delta
-   into distribution/signature.b64. Verify both locally using bspatch and cmp.
-   Record the source run ID and SHA-256 values in distribution/hyperos.json.
-   Only these public APK deltas go to GitHub. No private key is required in CI.
-4. Push the manifest together with both deltas before the input run expires
-   (three days). The publish workflow checks hashes and the pinned signer,
-   uploads the final APK and tests adb install -r with a private data marker.
-   Archive the final APK before the download expires. For the next release
-   update H2 labels in the build, distribution workflow and interface.
+Review the source and run the existing Android workflow (do not reset its
+run counter). H3 uses 200000000 + 2 * run number + 1. Keep the previous signed
+APK outside the checkout. Sign input-1.apk using bash tools/sign-hyperos.sh
+with arguments input, new output and previous signed APK. KEY_DIR points to
+the protected private signing folder. APKSIGNER_JAR and AAPT2 point to Build
+Tools 36. Do not commit any credentials or signing material other than the
+public APK delta. Check package name, certificate and version. Create bsdiff
+from the input to the signed file, round-trip it with bspatch and cmp, then
+base64 encode into distribution/signature.b64. Record source run ID and input
+and output SHA-256 in distribution/hyperos.json. Update the publication job's
+baseline and naming for the next release. Push before inputs expire (3 days).
+The publication job verifies the APK and checks upgrade on an Android 16 emulator.

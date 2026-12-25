@@ -17,7 +17,7 @@ jobs:
         run: echo "run_id=$(jq -r '.run_id | tonumber' distribution/hyperos.json)" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v4
         with:
-          name: H2-signing-inputs
+          name: H3-signing-inputs
           run-id: ${{ steps.source.outputs.run_id }}
           github-token: ${{ github.token }}
           path: inputs
@@ -29,21 +29,24 @@ jobs:
           meta=distribution/hyperos.json
           echo "$(jq -r .before "$meta")  inputs/input-1.apk" | sha256sum -c -
           base64 -d distribution/signature.b64 > signature.patch
-          bspatch inputs/input-1.apk LibrePods-H2.apk signature.patch
-          echo "$(jq -r .after "$meta")  LibrePods-H2.apk" | sha256sum -c -
+          bspatch inputs/input-1.apk LibrePods-H3.apk signature.patch
+          echo "$(jq -r .after "$meta")  LibrePods-H3.apk" | sha256sum -c -
           signer="$ANDROID_HOME/build-tools/36.0.0/apksigner"
-          "$signer" verify --verbose --print-certs LibrePods-H2.apk | tee signer.log | grep -Fi 'Signer #1 certificate SHA-256 digest: 0a912084804243e2b8f7ecbd7d50a7ffea80542409d36afaaa971efb8d2f64b4'
+          "$signer" verify --verbose --print-certs LibrePods-H3.apk | tee signer.log | grep -Fi 'Signer #1 certificate SHA-256 digest: 0a912084804243e2b8f7ecbd7d50a7ffea80542409d36afaaa971efb8d2f64b4'
       - uses: actions/upload-artifact@v4
         with:
-          name: LibrePods-HyperOS-H2
-          path: LibrePods-H2.apk
+          name: LibrePods-HyperOS-H3
+          path: LibrePods-H3.apk
           if-no-files-found: error
           retention-days: 90
-      - name: Prepare previous-version test fixture
-        run: |
-          base64 -d distribution/fixture.b64 > fixture.patch
-          bspatch inputs/input-0.apk fixture.apk fixture.patch
-          echo "$(jq -r .fixture distribution/hyperos.json)  fixture.apk" | sha256sum -c -
+      - uses: actions/download-artifact@v4
+        with:
+          name: LibrePods-HyperOS-H2
+          run-id: 51856174418
+          github-token: ${{ github.token }}
+          path: prior
+      - name: Verify exact installed H2 test baseline
+        run: echo '5edb0cdf6286189d6bac95ae4d09f0d6e6990441dcc061315dc893fd00eec491  prior/LibrePods-H2.apk' | sha256sum -c -
       - name: Enable emulator acceleration
         run: sudo chown "$(whoami)" /dev/kvm
       - name: Test update and private storage on Android 16
@@ -69,8 +72,16 @@ jobs:
           timeout 90 adb wait-for-device
           until [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; do kill -0 "$emulator_pid" || exit 1; sleep 3; done
           pkg=me.kavishdevar.librepods
-          adb install fixture.apk
+          adb install -g prior/LibrePods-H2.apk
+          adb shell run-as "$pkg" mkdir -p shared_prefs
+          printf '%s' '<map><boolean name="onboarding_complete" value="true" /><boolean name="bypass_device_check.v2" value="true" /></map>' | adb shell "run-as $pkg sh -c 'cat > shared_prefs/settings.xml'"
           adb shell run-as "$pkg" touch h2-update-marker
-          adb install -r LibrePods-H2.apk
+          adb install -r LibrePods-H3.apk
           adb shell run-as "$pkg" ls h2-update-marker
           adb shell dumpsys package "$pkg" | grep 'versionCode='
+          adb shell am start -W -n "$pkg/.MainActivity"
+          sleep 8
+          adb shell uiautomator dump /sdcard/ui.xml
+          adb shell cat /sdcard/ui.xml > ui.xml
+          grep -o 'text="[^"]*"' ui.xml | head -25
+          grep -q 'H3' ui.xml || { adb logcat -b crash -d | tail -50; exit 1; }
