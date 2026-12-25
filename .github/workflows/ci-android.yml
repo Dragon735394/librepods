@@ -1,15 +1,15 @@
-name: HyperOS debug
+name: HyperOS offline signing build
 on:
   push:
     branches: [hyperos]
+    paths: ['android/**', '.github/workflows/ci-android.yml']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  debug:
+  assemble:
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    name: LibrePods H1 · Android arm64
     steps:
       - uses: actions/checkout@v4
         with:
@@ -18,19 +18,21 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - name: Use preinstalled stable NDK and CMake instead of preview toolchain
-        run: sed -i 's/30.0.14904198/30.0.16248370/g; s/3.22.1/3.31.5/g' android/app/build.gradle.kts
-      - run: bash gradlew :app:assembleFossDebug --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx4g
+      - name: Use stable hosted toolchain
+        run: sed -i 's/30\.0\.14904198/30.0.16248370/g; s/3\.22\.1/3.31.5/g' android/app/build.gradle.kts
+      - name: Build H2 and lower-code compatibility fixture
         working-directory: android
-      - name: Locate and verify signed debug APK
         run: |
-          find android -name '*.apk'
-          apk=$(find android/app/build -name '*debug*.apk' -type f | head -1)
-          cp "$apk" LibrePods-H1.apk
-          "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)" verify LibrePods-H1.apk
-          sha256sum LibrePods-H1.apk
+          set -eu
+          for offset in 0 1; do
+            code=$((200000000 + GITHUB_RUN_NUMBER * 2 + offset))
+            bash gradlew :app:assembleFossDebug --max-workers=2 -Dorg.gradle.jvmargs=-Xmx4g -PhyperCode="$code"
+            apk=$(find app/build/outputs/apk -type f -name '*debug*.apk' | head -1)
+            cp "$apk" "../input-$offset.apk"
+          done
       - uses: actions/upload-artifact@v4
         with:
-          name: LibrePods-HyperOS-H1
-          path: LibrePods-H1.apk
+          name: H2-signing-inputs
+          path: input-*.apk
           if-no-files-found: error
+          retention-days: 3

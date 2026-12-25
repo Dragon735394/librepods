@@ -752,8 +752,22 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             registerReceiver(bluetoothReceiver, serviceIntentFilter)
         }
 
-        val bluetoothAdapter = getSystemService(BluetoothManager::class.java).adapter
+        checkMediaDevices()
 
+//        if (!isConnectedLocally && !CrossDevice.isAvailable) {
+//            clearPacketLogs()
+//        }
+
+        CoroutineScope(Dispatchers.IO).launch {
+            bleManager.startScanning()
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun checkMediaDevices() {
+        if (startupStopped) return
+        val bluetoothAdapter = getSystemService(BluetoothManager::class.java).adapter
+        ConnectionTrace.add("Checking media devices")
         // SDP refresh is asynchronous. Retry only for the initial media devices.
         val accepted = bluetoothAdapter.getProfileProxy(
             this, object : BluetoothProfile.ServiceListener {
@@ -801,12 +815,76 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         )
         if (!accepted) ConnectionTrace.add("A2DP profile unavailable")
 
-//        if (!isConnectedLocally && !CrossDevice.isAvailable) {
-//            clearPacketLogs()
-//        }
+    }
 
-        CoroutineScope(Dispatchers.IO).launch {
-            bleManager.startScanning()
+    private class Attempt(val target: BluetoothDevice, val socket: BluetoothSocket) {
+        private val waiting = java.util.concurrent.atomic.AtomicBoolean(true)
+        fun finish() = waiting.compareAndSet(true, false)
+        fun abort(reason: String) {
+            if (!finish()) return
+            ConnectionTrace.add(reason)
+            // Closing the pending control socket from another thread interrupts connect().
+            CoroutineScope(Dispatchers.IO).launch {
+                try {
+                    socket.close()
+                    ConnectionTrace.add("Pending socket closed")
+                } catch (e: Exception) {
+                    ConnectionTrace.add("Close failed: ${e.javaClass.simpleName}")
+                }
+            }
+        }
+    }
+
+    private val pending = java.util.concurrent.atomic.AtomicReference<Attempt?>(null)
+    private val watchdog = java.util.concurrent.ScheduledThreadPoolExecutor(1).apply {
+        removeOnCancelPolicy = true
+    }
+
+    private fun connectBounded(target: BluetoothDevice, socket: BluetoothSocket): Boolean {
+        val attempt = Attempt(target, socket)
+        if (startupStopped || !pending.compareAndSet(null, attempt)) {
+            runCatching { socket.close() }
+            ConnectionTrace.add("Skipped duplicate or stopped request")
+            return false
+        }
+        try {
+            if (startupStopped) {
+                attempt.abort("Service stopped")
+                return false
+            }
+            val alarm = watchdog.schedule(Runnable {
+                attempt.abort("L2CAP timeout (10 s), closing socket")
+            }, 10, java.util.concurrent.TimeUnit.SECONDS)
+            try {
+                ConnectionTrace.add("Connecting L2CAP")
+                socket.connect()
+                if (!attempt.finish()) {
+                    ConnectionTrace.add("Late connection discarded")
+                    return false
+                }
+                ConnectionTrace.add("L2CAP connected")
+                return true
+            } catch (e: Exception) {
+                if (!attempt.finish()) {
+                    ConnectionTrace.add("Connect interrupted: ${e.javaClass.simpleName}")
+                } else {
+                    val message = e.message.orEmpty().lowercase()
+                    val kind = when {
+                        "refused" in message -> "refused"
+                        "timeout" in message || "timed out" in message -> "system timeout"
+                        "closed" in message -> "socket closed"
+                        "permission" in message -> "permission"
+                        else -> "other"
+                    }
+                    ConnectionTrace.add("Connect failed: ${e.javaClass.simpleName} ($kind)")
+                }
+                runCatching { socket.close() }
+                return false
+            } finally {
+                alarm.cancel(false)
+            }
+        } finally {
+            pending.compareAndSet(attempt, null)
         }
     }
 
@@ -2411,6 +2489,23 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                 Log.d(TAG, "Received bluetooth connection broadcast: action=$action")
                 val uuid = ParcelUuid.fromString("74ec2172-0bad-4d01-8f77-997b2be0722a")
 
+                if (BluetoothDevice.ACTION_ACL_DISCONNECTED == action) {
+                    val svc = ServiceManager.getService()
+                    val request = svc?.pending?.get()
+                    if (request?.target == bluetoothDevice || bluetoothDevice.address == svc?.macAddress) {
+                        ConnectionTrace.add("Bluetooth disconnected")
+                        if (request?.target == bluetoothDevice) request.abort("Disconnected during connect")
+                    }
+                }
+                if (action == "android.bluetooth.a2dp.profile.action.CONNECTION_STATE_CHANGED") {
+                    val state = intent.getIntExtra(BluetoothProfile.EXTRA_STATE, -1)
+                    if (state == BluetoothProfile.STATE_CONNECTED) {
+                        ConnectionTrace.add("A2DP connected")
+                        if (bluetoothDevice.uuids?.contains(uuid) != true) ServiceManager.getService()?.checkMediaDevices()
+                    } else if (state == BluetoothProfile.STATE_DISCONNECTED) {
+                        ConnectionTrace.add("A2DP disconnected")
+                    }
+                }
                 if (BluetoothDevice.ACTION_ACL_CONNECTED == action) {
                     if (bluetoothDevice.uuids?.contains(uuid) == true) {
                         val intent = Intent(AirPodsNotifications.AIRPODS_CONNECTION_DETECTED)
@@ -2645,6 +2740,10 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         adapter: BluetoothAdapter, device: BluetoothDevice, manual: Boolean = false
     ) {
         if (BluetoothConnectionManager.aacpSocket != null && BluetoothConnectionManager.aacpSocket?.isConnected == true) return
+        if (startupStopped || pending.get() != null) {
+            ConnectionTrace.add("Attempt already pending or service stopped")
+            return
+        }
         Log.d(TAG, "<LogCollector:Start> Connecting to socket")
         val uuid: ParcelUuid = ParcelUuid.fromString("74ec2172-0bad-4d01-8f77-997b2be0722a")
 //        if (!isConnectedLocally) {
@@ -2659,12 +2758,10 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         }
 
         try {
+            if (!connectBounded(device, socket)) return
             runBlocking {
                 withTimeout(5000.milliseconds) {
                     try {
-                        ConnectionTrace.add("Connecting L2CAP")
-                        socket.connect()
-                        ConnectionTrace.add("L2CAP connected")
                         this@AirPodsService.device = device
                         val xposedRemotePref = XposedRemotePrefProvider.create()
                         val attSocket = if (xposedRemotePref.getBoolean("vendor_id_hook", false)) {
@@ -2722,7 +2819,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                         }
                         sendBroadcast(Intent(AirPodsNotifications.AIRPODS_L2CAP_CONNECTED))
                     } catch (e: Exception) {
-ConnectionTrace.add("Connect/setup error: ${e.javaClass.simpleName}")
+                        ConnectionTrace.add("Setup error: ${e.javaClass.simpleName}")
 //                        sharedPreferences.edit { putBoolean("connection_successful", false) }
                         Log.d(
                             TAG, "<LogCollector:Complete:Failed> Socket not connected, ${e.message}"
@@ -3119,9 +3216,12 @@ ConnectionTrace.add("Connect/setup error: ${e.javaClass.simpleName}")
     }
 
     @SuppressLint("MissingPermission")
-    private var startupStopped = false
+    @Volatile private var startupStopped = false
     override fun onDestroy() {
         startupStopped = true
+        pending.get()?.abort("Service stopped during connect")
+        watchdog.shutdownNow()
+        if (ServiceManager.getService() === this) ServiceManager.setService(null)
         clearPacketLogs()
         Log.d(TAG, "Service stopped is being destroyed for some reason!")
 
@@ -3236,10 +3336,13 @@ fun getNextMode(currentMode: Int, configByte: Int, offmodeEnabled: Boolean): Int
 
 // Session-only diagnostics. Never store addresses, names, payloads or exception messages.
 internal object ConnectionTrace {
+    private val started = android.os.SystemClock.elapsedRealtime()
     private val events = kotlinx.coroutines.flow.MutableStateFlow<List<String>>(emptyList())
     val history: kotlinx.coroutines.flow.StateFlow<List<String>> = events
     @Synchronized fun add(event: String) {
         if (events.value.lastOrNull()?.substringAfter(" · ") == event) return
-        events.value = events.value.takeLast(11) + ("${android.os.SystemClock.elapsedRealtime()/1000}s · " + event)
+        val secs = (android.os.SystemClock.elapsedRealtime() - started) / 1000
+        val time = java.lang.String.format(java.util.Locale.ROOT, "%02d:%02d:%02d", secs/3600, secs/60%60, secs%60)
+        events.value = events.value.takeLast(31) + ("$time · " + event)
     }
 }

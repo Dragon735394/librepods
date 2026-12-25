@@ -50,8 +50,8 @@ android {
     defaultConfig {
         applicationId = "me.kavishdevar.librepods"
         targetSdk = 37
-        versionCode = appVersionCode
-        versionName = appVersionName
+        versionCode = providers.gradleProperty("hyperCode").orNull?.toInt() ?: appVersionCode
+        versionName = "$appVersionName-H2"
     }
     buildTypes {
         release {

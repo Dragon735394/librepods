@@ -66,6 +66,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.collectAsState
 import me.kavishdevar.librepods.services.ConnectionTrace
+import me.kavishdevar.librepods.services.ServiceManager
+import me.kavishdevar.librepods.bluetooth.BLEManager
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -231,9 +233,31 @@ fun TroubleshootingScreen() {
             Spacer(modifier = Modifier.height(topPadding))
 
             val trace by ConnectionTrace.history.collectAsState()
-            Text("HyperOS · Connection trace (no root)", color = textColor, fontWeight = FontWeight.Bold)
+            val sample by BLEManager.Preview.state.collectAsState()
+            var now by remember { mutableStateOf(android.os.SystemClock.elapsedRealtime()) }
+            DisposableEffect(Unit) {
+                BLEManager.Preview.visible = true
+                onDispose { BLEManager.Preview.visible = false }
+            }
+            LaunchedEffect(Unit) {
+                while (true) {
+                    now = android.os.SystemClock.elapsedRealtime()
+                    delay(1000)
+                }
+            }
+            Text("HyperOS H2 · BLE preview", color = textColor, fontWeight = FontWeight.Bold)
+            Text("Unverified nearby broadcast · estimates only", color = textColor)
+            val live = sample
+            Text(if (live == null || now - live.time > 15000) "Waiting for BLE · open the case"
+                else live.text + "\n${(now - live.time).coerceAtLeast(0L)/1000}s ago", color = textColor)
+            var lastRetry by remember { mutableStateOf(-10000L) }
+            Button(enabled = now - lastRetry >= 10000, onClick = {
+                lastRetry = now
+                ServiceManager.getService()?.checkMediaDevices() ?: ConnectionTrace.add("Service not running")
+            }) { Text("Retry connection") }
+            Text("Connection trace (no root)", color = textColor, fontWeight = FontWeight.Bold)
             Text(
-                text = trace.joinToString("\n").ifEmpty { "No service events in this process yet" },
+                text = trace.asReversed().joinToString("\n").ifEmpty { "No service events in this process yet" },
                 color = textColor,
                 fontSize = 14.sp,
                 modifier = Modifier.padding(vertical = 12.dp)
