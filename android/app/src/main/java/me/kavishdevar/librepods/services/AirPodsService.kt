@@ -754,44 +754,52 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 
         val bluetoothAdapter = getSystemService(BluetoothManager::class.java).adapter
 
-        bluetoothAdapter.bondedDevices.forEach { device ->
-            device.fetchUuidsWithSdp()
-            ConnectionTrace.add("Cached UUIDs: ${device.uuids?.size ?: 0}")
-            if (device.uuids != null) {
-                if (device.uuids.contains(ParcelUuid.fromString("74ec2172-0bad-4d01-8f77-997b2be0722a"))) {
-                    ConnectionTrace.add("AirPods UUID found")
-                    bluetoothAdapter.getProfileProxy(
-                        this, object : BluetoothProfile.ServiceListener {
-                            @SuppressLint("NewApi")
-                            override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
-                                if (profile == BluetoothProfile.A2DP) {
-                                    val connectedDevices = proxy.connectedDevices
-                                    if (connectedDevices.isNotEmpty()) {
-//                                        if (!CrossDevice.isAvailable) {
-                                        CoroutineScope(Dispatchers.IO).launch {
-                                            connectToSocket(bluetoothAdapter, device)
-                                        }
-                                        setMetadatas(device)
-                                        macAddress = device.address
-                                        sharedPreferences.edit {
-                                            putString("mac_address", macAddress)
-                                        }
-//                                        }
-                                        sendBroadcast(
-                                            Intent(AirPodsNotifications.AIRPODS_CONNECTED).apply {
-                                                setPackage(packageName)
-                                            })
-                                    }
-                                }
-                                bluetoothAdapter.closeProfileProxy(profile, proxy)
+        // SDP refresh is asynchronous. Retry only for the initial media devices.
+        val accepted = bluetoothAdapter.getProfileProxy(
+            this, object : BluetoothProfile.ServiceListener {
+                @SuppressLint("MissingPermission")
+                override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
+                    val apple = ParcelUuid.fromString("74ec2172-0bad-4d01-8f77-997b2be0722a")
+                    val initial = mutableSetOf<BluetoothDevice>()
+                    fun checkAudio(attempt: Int) {
+                        var retry = false
+                        try {
+                            if (startupStopped) return
+                            val connected = proxy.connectedDevices
+                            if (attempt == 0) {
+                                initial.addAll(connected)
+                                ConnectionTrace.add("A2DP connected: ${initial.size}")
                             }
-
-                            override fun onServiceDisconnected(profile: Int) {}
-                        }, BluetoothProfile.A2DP
-                    )
+                            val current = connected.filter { it in initial }
+                            if (current.isEmpty()) return
+                            val target = current.firstOrNull { it.uuids?.contains(apple) == true }
+                            if (target != null) {
+                                ConnectionTrace.add("AirPods UUID found")
+                                macAddress = target.address
+                                sharedPreferences.edit { putString("mac_address", macAddress) }
+                                CoroutineScope(Dispatchers.IO).launch { connectToSocket(bluetoothAdapter, target) }
+                                setMetadatas(target)
+                            } else if (attempt < 5) {
+                                if (attempt == 0) {
+                                    current.forEach { it.fetchUuidsWithSdp() }
+                                    ConnectionTrace.add("Refreshing audio device UUIDs")
+                                }
+                                retry = Handler(Looper.getMainLooper()).postDelayed({ checkAudio(attempt + 1) }, 1000L)
+                            } else {
+                                ConnectionTrace.add("AirPods UUID absent after SDP refresh")
+                            }
+                        } catch (e: SecurityException) {
+                            ConnectionTrace.add("Bluetooth access denied")
+                        } finally {
+                            if (!retry) bluetoothAdapter.closeProfileProxy(profile, proxy)
+                        }
+                    }
+                    checkAudio(0)
                 }
-            }
-        }
+                override fun onServiceDisconnected(profile: Int) {}
+            }, BluetoothProfile.A2DP
+        )
+        if (!accepted) ConnectionTrace.add("A2DP profile unavailable")
 
 //        if (!isConnectedLocally && !CrossDevice.isAvailable) {
 //            clearPacketLogs()
@@ -3111,7 +3119,9 @@ ConnectionTrace.add("Connect/setup error: ${e.javaClass.simpleName}")
     }
 
     @SuppressLint("MissingPermission")
+    private var startupStopped = false
     override fun onDestroy() {
+        startupStopped = true
         clearPacketLogs()
         Log.d(TAG, "Service stopped is being destroyed for some reason!")
 
