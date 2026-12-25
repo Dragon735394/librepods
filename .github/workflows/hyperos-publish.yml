@@ -1,0 +1,67 @@
+name: HyperOS signed APK
+on:
+  push:
+    branches: [hyperos]
+    paths: ['distribution/hyperos.json']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: source
+        run: echo "run_id=$(jq -r '.run_id | tonumber' distribution/hyperos.json)" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          name: H2-signing-inputs
+          run-id: ${{ steps.source.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: inputs
+      - name: Apply public signature and verify APK identity
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y bsdiff
+          meta=distribution/hyperos.json
+          echo "$(jq -r .before "$meta")  inputs/input-1.apk" | sha256sum -c -
+          base64 -d distribution/signature.b64 > signature.patch
+          bspatch inputs/input-1.apk LibrePods-H2.apk signature.patch
+          echo "$(jq -r .after "$meta")  LibrePods-H2.apk" | sha256sum -c -
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          "$signer" verify --verbose --print-certs LibrePods-H2.apk | grep -Fx 'Signer #1 certificate SHA-256 digest: 0a912084804243e2b8f7ecbd7d50a7ffea80542409d36afaaa971efb8d2f64b4'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LibrePods-HyperOS-H2
+          path: LibrePods-H2.apk
+          if-no-files-found: error
+          retention-days: 90
+      - name: Prepare previous-version test fixture
+        run: |
+          base64 -d distribution/fixture.b64 > fixture.patch
+          bspatch inputs/input-0.apk fixture.apk fixture.patch
+          echo "$(jq -r .fixture distribution/hyperos.json)  fixture.apk" | sha256sum -c -
+      - name: Enable emulator acceleration
+        run: sudo chown "$(whoami)" /dev/kvm
+      - name: Test update and private storage on Android 16
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          image="system-images;android-36;google_apis;x86_64"
+          sdkmanager "$image"
+          echo no | avdmanager create avd -n updateCheck -k "$image"
+          emulator -avd updateCheck -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          emulator_pid=$!
+          trap 'kill "$emulator_pid" || true; tail -20 "$RUNNER_TEMP/emulator.log"' EXIT
+          adb wait-for-device
+          until [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; do sleep 3; done
+          pkg=me.kavishdevar.librepods
+          adb install fixture.apk
+          adb shell run-as "$pkg" touch h2-update-marker
+          adb install -r LibrePods-H2.apk
+          adb shell run-as "$pkg" ls h2-update-marker
+          adb shell dumpsys package "$pkg" | grep 'versionCode='
