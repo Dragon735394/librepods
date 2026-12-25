@@ -610,6 +610,8 @@ fun AirPodsSettingsScreen(
 
             item(key = "bottom_padding") { Spacer(modifier = Modifier.height(bottomPadding)) }
         }
+    } else if (sharedPreferences.getBoolean("bypass_device_check.v2", false)) {
+        HyperHome(topPadding, bottomPadding, navigateToTroubleshooting)
     } else {
         val backdrop = rememberLayerBackdrop()
         Box(

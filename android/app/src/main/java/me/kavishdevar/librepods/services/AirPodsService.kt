@@ -36,6 +36,7 @@ import android.bluetooth.BluetoothHeadset
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.bluetooth.BluetoothSocket
+import me.kavishdevar.librepods.bluetooth.HyperBle
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.ContentResolver
@@ -787,6 +788,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                             val current = connected.filter { it in initial }
                             if (current.isEmpty()) return
                             val target = current.firstOrNull { it.uuids?.contains(apple) == true }
+                            HyperBle.route(if (current.size == 1) target?.address else null)
                             if (target != null) {
                                 ConnectionTrace.add("AirPods UUID found")
                                 macAddress = target.address
@@ -876,7 +878,8 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                         "permission" in message -> "permission"
                         else -> "other"
                     }
-                    ConnectionTrace.add("Connect failed: ${e.javaClass.simpleName} ($kind)")
+                    val code = runCatching { e.javaClass.getMethod("getErrorCode").invoke(e) as? Int }.getOrNull()
+                    ConnectionTrace.add("Connect failed: ${e.javaClass.simpleName} ($kind) code=${code ?: "—"}")
                 }
                 runCatching { socket.close() }
                 return false
@@ -2501,8 +2504,10 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                     val state = intent.getIntExtra(BluetoothProfile.EXTRA_STATE, -1)
                     if (state == BluetoothProfile.STATE_CONNECTED) {
                         ConnectionTrace.add("A2DP connected")
-                        if (bluetoothDevice.uuids?.contains(uuid) != true) ServiceManager.getService()?.checkMediaDevices()
+                        if (bluetoothDevice.uuids?.contains(uuid) == true) HyperBle.route(bluetoothDevice.address)
+                        else HyperBle.route(null)
                     } else if (state == BluetoothProfile.STATE_DISCONNECTED) {
+                        HyperBle.route(null)
                         ConnectionTrace.add("A2DP disconnected")
                     }
                 }
@@ -3218,6 +3223,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
     @SuppressLint("MissingPermission")
     @Volatile private var startupStopped = false
     override fun onDestroy() {
+        HyperBle.stop(this)
         startupStopped = true
         pending.get()?.abort("Service stopped during connect")
         watchdog.shutdownNow()

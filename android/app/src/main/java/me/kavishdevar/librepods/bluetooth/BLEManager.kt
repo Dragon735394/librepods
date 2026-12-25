@@ -87,6 +87,7 @@ class BLEManager(private val context: Context) {
 
     private val lastValidCaseBatteryMap = mutableMapOf<String, Int>()
     private val modelNames = mapOf(
+        0x3620 to "AirPods 5", 0x3020 to "AirPods 5 Wireless",
         0x0E20 to "AirPods Pro",
         0x1420 to "AirPods Pro 2",
         0x2420 to "AirPods Pro 2 (USB-C)",
@@ -257,40 +258,14 @@ class BLEManager(private val context: Context) {
         return Pair(charging, level)
     }
 
-    // Only a foreground diagnostic preview. Never route unverified advertisements
-    // to the trusted device map, media controls, or pairing logic.
-    object Preview {
-        @Volatile var visible = false
-        data class Sample(val time: Long, val text: String)
-        private val latest = kotlinx.coroutines.flow.MutableStateFlow<Sample?>(null)
-        val state: kotlinx.coroutines.flow.StateFlow<Sample?> = latest
-        fun update(text: String) {
-            val now = android.os.SystemClock.elapsedRealtime()
-            if (now - (latest.value?.time ?: -1000L) >= 500L) latest.value = Sample(now, text)
-        }
-    }
-
     private fun processScanResult(result: ScanResult) {
         try {
             val scanRecord = result.scanRecord ?: return
             val address = result.device.address
 
-            if (processedAddresses.contains(address)) {
-                return
-            }
-
             val manufacturerData = scanRecord.getManufacturerSpecificData(76) ?: return
-            if (manufacturerData.size <= 20) return
-
-            if (Preview.visible && manufacturerData.size >= 27 &&
-                manufacturerData[0].toInt() == 7 && manufacturerData[1].toInt() == 25) {
-                val sample = parseProximityMessage("", manufacturerData)
-                fun level(n: Int?) = n?.let { "$it%" } ?: "—"
-                val model = "%02X%02X".format(manufacturerData[3], manufacturerData[4])
-                Preview.update("Model 0x$model · ${sample.model}\n" +
-                    "L ${level(sample.leftBattery)}   R ${level(sample.rightBattery)}   Case ${level(sample.caseBattery)}\n" +
-                    "Lid ${if (sample.lidOpen) "open" else "closed"} · In ear L ${sample.isLeftInEar} R ${sample.isRightInEar}")
-            }
+            HyperBle.receive(context,address,manufacturerData,result.rssi,result.timestampNanos/1000000L)
+            if (processedAddresses.contains(address) || manufacturerData.size <= 20) return
             if (!verifiedAddresses.contains(address)) {
                 val irk = getIrkFromPreferences()
                 if (irk == null) {

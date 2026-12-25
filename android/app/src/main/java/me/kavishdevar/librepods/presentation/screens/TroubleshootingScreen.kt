@@ -233,23 +233,9 @@ fun TroubleshootingScreen() {
             Spacer(modifier = Modifier.height(topPadding))
 
             val trace by ConnectionTrace.history.collectAsState()
-            val sample by BLEManager.Preview.state.collectAsState()
+            HyperPanel()
             var now by remember { mutableStateOf(android.os.SystemClock.elapsedRealtime()) }
-            DisposableEffect(Unit) {
-                BLEManager.Preview.visible = true
-                onDispose { BLEManager.Preview.visible = false }
-            }
-            LaunchedEffect(Unit) {
-                while (true) {
-                    now = android.os.SystemClock.elapsedRealtime()
-                    delay(1000)
-                }
-            }
-            Text("HyperOS H2 · BLE preview", color = textColor, fontWeight = FontWeight.Bold)
-            Text("Unverified nearby broadcast · estimates only", color = textColor)
-            val live = sample
-            Text(if (live == null || now - live.time > 15000) "Waiting for BLE · open the case"
-                else live.text + "\n${(now - live.time).coerceAtLeast(0L)/1000}s ago", color = textColor)
+            LaunchedEffect(Unit) { while(true) { now=android.os.SystemClock.elapsedRealtime(); delay(1000) } }
             var lastRetry by remember { mutableStateOf(-10000L) }
             Button(enabled = now - lastRetry >= 10000, onClick = {
                 lastRetry = now
