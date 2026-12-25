@@ -366,6 +366,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 
     @SuppressLint("MissingPermission", "UnspecifiedRegisterReceiverFlag", "HardwareIds")
     override fun onCreate() {
+        ConnectionTrace.add("Service started")
         super.onCreate()
         Log.i(TAG, "lib exempt worked: ${isBluetoothSocketExempted()}")
 
@@ -755,8 +756,10 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 
         bluetoothAdapter.bondedDevices.forEach { device ->
             device.fetchUuidsWithSdp()
+            ConnectionTrace.add("Cached UUIDs: ${device.uuids?.size ?: 0}")
             if (device.uuids != null) {
                 if (device.uuids.contains(ParcelUuid.fromString("74ec2172-0bad-4d01-8f77-997b2be0722a"))) {
+                    ConnectionTrace.add("AirPods UUID found")
                     bluetoothAdapter.getProfileProxy(
                         this, object : BluetoothProfile.ServiceListener {
                             @SuppressLint("NewApi")
@@ -2637,9 +2640,11 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         Log.d(TAG, "<LogCollector:Start> Connecting to socket")
         val uuid: ParcelUuid = ParcelUuid.fromString("74ec2172-0bad-4d01-8f77-997b2be0722a")
 //        if (!isConnectedLocally) {
+        ConnectionTrace.add("Creating L2CAP socket")
         val socket = try {
             createBluetoothSocket(adapter, device, uuid, 4097)
         } catch (e: Exception) {
+            ConnectionTrace.add("Socket creation error: ${e.javaClass.simpleName}")
             Log.e(TAG, "Failed to create BluetoothSocket: ${e.message}")
             showSocketConnectionFailureNotification("Failed to create Bluetooth socket: ${e.localizedMessage}")
             return
@@ -2649,7 +2654,9 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             runBlocking {
                 withTimeout(5000.milliseconds) {
                     try {
+                        ConnectionTrace.add("Connecting L2CAP")
                         socket.connect()
+                        ConnectionTrace.add("L2CAP connected")
                         this@AirPodsService.device = device
                         val xposedRemotePref = XposedRemotePrefProvider.create()
                         val attSocket = if (xposedRemotePref.getBoolean("vendor_id_hook", false)) {
@@ -2707,6 +2714,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                         }
                         sendBroadcast(Intent(AirPodsNotifications.AIRPODS_L2CAP_CONNECTED))
                     } catch (e: Exception) {
+ConnectionTrace.add("Connect/setup error: ${e.javaClass.simpleName}")
 //                        sharedPreferences.edit { putBoolean("connection_successful", false) }
                         Log.d(
                             TAG, "<LogCollector:Complete:Failed> Socket not connected, ${e.message}"
@@ -2775,6 +2783,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                             val bytesRead = it.inputStream.read(buffer)
                             var data: ByteArray
                             if (bytesRead > 0) {
+                                ConnectionTrace.add("Received socket data")
                                 data = buffer.copyOfRange(0, bytesRead)
                                 sendBroadcast(Intent(AirPodsNotifications.AIRPODS_DATA).apply {
                                     putExtra("data", buffer.copyOfRange(0, bytesRead))
@@ -2825,6 +2834,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                 }
             }
         } catch (e: Exception) {
+            ConnectionTrace.add("Session error: ${e.javaClass.simpleName}")
             e.printStackTrace()
             Log.d(TAG, "Failed to connect to BluetoothConnectionManager.aacpSocket?: ${e.message}")
             showSocketConnectionFailureNotification("Failed to establish connection: ${e.localizedMessage}")
@@ -3211,4 +3221,15 @@ fun getNextMode(currentMode: Int, configByte: Int, offmodeEnabled: Boolean): Int
     val nextIndex = if (currentIndex == -1) 0 else (currentIndex + 1) % enabledModes.size
 
     return enabledModes[nextIndex]
+}
+
+
+// Session-only diagnostics. Never store addresses, names, payloads or exception messages.
+internal object ConnectionTrace {
+    private val events = kotlinx.coroutines.flow.MutableStateFlow<List<String>>(emptyList())
+    val history: kotlinx.coroutines.flow.StateFlow<List<String>> = events
+    @Synchronized fun add(event: String) {
+        if (events.value.lastOrNull()?.substringAfter(" · ") == event) return
+        events.value = events.value.takeLast(11) + ("${android.os.SystemClock.elapsedRealtime()/1000}s · " + event)
+    }
 }
