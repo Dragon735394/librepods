@@ -19,6 +19,7 @@
 package me.kavishdevar.librepods.bluetooth
 
 import android.annotation.SuppressLint
+import me.kavishdevar.librepods.services.ConnectionTrace
 import android.bluetooth.BluetoothManager
 import android.bluetooth.le.BluetoothLeScanner
 import android.bluetooth.le.ScanCallback
@@ -182,15 +183,22 @@ class BLEManager(private val context: Context) {
                 }
 
                 override fun onScanFailed(errorCode: Int) {
+                    ConnectionTrace.add("BLE scan failed: $errorCode")
                     Log.e(TAG, "BLE scan failed with error code: $errorCode")
                 }
             }
 
+            if (mBluetoothLeScanner == null) {
+                ConnectionTrace.add("BLE scanner unavailable")
+                return
+            }
             mBluetoothLeScanner?.startScan(listOf(scanFilter), scanSettings, mScanCallback)
+            ConnectionTrace.add("BLE scan requested")
             Log.d(TAG, "BLE scanner started successfully")
 
             cleanupHandler.postDelayed(cleanupRunnable, CLEANUP_INTERVAL_MS)
         } catch (t: Throwable) {
+            ConnectionTrace.add("BLE startup error: ${t.javaClass.simpleName}")
             Log.e(TAG, "Error starting BLE scanner", t)
         }
     }
@@ -263,9 +271,14 @@ class BLEManager(private val context: Context) {
 
             if (!verifiedAddresses.contains(address)) {
                 val irk = getIrkFromPreferences()
-                if (irk == null || !BluetoothCryptography.verifyRPA(address, irk)) {
+                if (irk == null) {
+                    ConnectionTrace.add("BLE candidate ignored: no pairing key (IRK)")
                     return
                 }
+                if (!BluetoothCryptography.verifyRPA(address, irk)) {
+                    return
+                }
+                ConnectionTrace.add("BLE device verified")
                 verifiedAddresses.add(address)
                 Log.d(TAG, "RPA verified and added to trusted list: $address")
             }
