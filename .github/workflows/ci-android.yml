@@ -18,8 +18,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - uses: android-actions/setup-android@v3
-      - run: sdkmanager "platforms;android-37" "ndk;30.0.14904198" "cmake;3.22.1"
+      - run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37" "ndk;30.0.14904198" "cmake;3.22.1"
       - run: bash gradlew :app:assembleFossDebug --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx4g -Pandroid.injected.build.abi=arm64-v8a
         working-directory: android
       - uses: actions/upload-artifact@v4
