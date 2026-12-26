@@ -54,3 +54,32 @@ internal class PauseWindow {
         return ok
     }
 }
+
+internal fun wearLabel(flags: Int): String {
+    if (flags and 4 != 0) return "—"
+    val swapped = (flags and 32 != 0) xor (flags and 64 != 0)
+    return when (flags and 10) {
+        10 -> "L + R"
+        8 -> if (swapped) "L" else "R"
+        2 -> if (swapped) "R" else "L"
+        else -> "—"
+    }
+}
+
+internal class CandidateWindow {
+    private var start = -1L
+    private var last = -1L
+    private var count = 0
+    fun ready(at: Long, old: Long): Boolean {
+        if (at <= last || at <= old) return false
+        if (start <= old || at-last > 15000 || at-start > 20000) {
+            start = at
+            count = 0
+        }
+        last = at
+        count++
+        val late = at-old > 45000
+        return at-old >= 6000 && count >= (if (late) 3 else 2) &&
+            at-start >= (if (late) 1000 else 150)
+    }
+}

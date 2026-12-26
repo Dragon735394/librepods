@@ -4,6 +4,28 @@ import org.junit.Test
 import org.junit.Assert.*
 
 class WearGateTest {
+    @Test fun eitherEarRemoved() {
+        for (flags in listOf(0,32,64,96)) {
+            val gate = WearGate()
+            gate.reset(true)
+            val sides = listOf(2,8).map { wearLabel(flags or it) }
+            assertEquals(setOf("L","R"), sides.toSet())
+            for (side in sides) {
+                assertEquals(false,gate.settle(gate.observe(side=="L + R")!!))
+                assertEquals(true,gate.settle(gate.observe(wearLabel(flags or 10)=="L + R")!!))
+            }
+        }
+    }
+    @Test fun denseAndLateHandoffs() {
+        val w = CandidateWindow()
+        assertFalse(w.ready(7000,0))
+        assertFalse(w.ready(7100,0))
+        assertTrue(w.ready(7200,0))
+        assertFalse(w.ready(120000,0))
+        assertFalse(w.ready(120500,0))
+        assertTrue(w.ready(121000,0))
+        assertFalse(w.ready(121100,121050))
+    }
     @Test fun repeatedCyclesWithLatePlayConfirmation() {
         val gate = WearGate()
         gate.reset(true)

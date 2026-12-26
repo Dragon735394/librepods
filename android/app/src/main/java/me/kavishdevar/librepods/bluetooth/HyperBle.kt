@@ -16,6 +16,7 @@ internal object HyperBle {
         val left: Reading?, val right: Reading?, val case: Reading?,
         val lid: String, val ears: String, val count: Int)
     private class Track(val id: Int) {
+        val window = CandidateWindow()
         val signal = ArrayDeque<Int>()
         var row: Row? = null
         var candidate: Int? = null
@@ -31,6 +32,7 @@ internal object HyperBle {
     private val log = ArrayDeque<String>()
     private var routeSince = 0L
     private var cycles = 0
+    private val changes = ArrayDeque<String>()
     private var switches = 0
     private var sequence = 0
     private var start = 0L
@@ -90,6 +92,7 @@ internal object HyperBle {
         timing.value = ""
         lastPacket = -1L
         manualStatus.value = ""
+        changes.clear()
         switches = 0
         selected.value = id
         notifications(c,false)
@@ -153,19 +156,23 @@ internal object HyperBle {
         val prior = tracks.entries.find { it.value.id == selected.value }
         val old = prior?.value?.row
         val first = candidateTrack.row
+        val late = old != null && at-old.time > 45000
+        val delta = if (late) 10 else 14
+        val ready = old != null && candidateTrack.id != old.id &&
+            candidateTrack.window.ready(at, old.time)
         // A matching broadcast is a heuristic, never proof of identity.
         if (auto.value && route != null && armedRoute == route && newest &&
             prior != null && old != null && first != null && old.id != first.id &&
             old.model == name && old.time >= routeSince && now-at <= 3000 &&
-            at-old.time in 6000L..45000L && first.time > old.time &&
-            at-first.time in 150L..15000L && signal >= -75 &&
-            kotlin.math.abs(signal-old.rssi) <= 14 && kotlin.math.abs(first.rssi-old.rssi) <= 14 &&
+            ready && first.time > old.time &&
+            at-first.time in 1L..15000L && signal >= (if (late) -65 else -75) &&
+            kotlin.math.abs(signal-old.rssi) <= delta && kotlin.math.abs(first.rssi-old.rssi) <= delta &&
             tracks.values.none { other -> other.id != old.id && other !== candidateTrack &&
                 other.row?.model == name && other.last >= at-15000 }) {
             fun matches(l: Int?, r: Int?): Boolean {
                 val a = old.left ?: return false
                 val b = old.right ?: return false
-                if (l == null || r == null || at-minOf(a.at,b.at)>45000) return false
+                if (l == null || r == null || old.time-minOf(a.at,b.at)>45000) return false
                 return kotlin.math.abs(minOf(l,r)-minOf(a.value,b.value)) <= 10 &&
                     kotlin.math.abs(maxOf(l,r)-maxOf(a.value,b.value)) <= 10
             }
@@ -173,6 +180,10 @@ internal object HyperBle {
             val hi = byte(6) shr 4
             if (lo <= 10 && hi <= 10 && matches(lo*10,hi*10) &&
                 matches(first.left?.value,first.right?.value)) {
+                if (late) {
+                    reset()
+                    report("Сигнал восстановлен · жду оба наушника")
+                }
                 tr = prior.value
                 tracks.remove(prior.key)
                 tracks[key] = tr
@@ -205,16 +216,7 @@ internal object HyperBle {
             byte(8) and 8 != 0 -> "closed"
             else -> "open"
         }
-        val swap = reversed xor inCase
-        val leftEar = status and (if (swap) 8 else 2) != 0
-        val rightEar = status and (if (swap) 2 else 8) != 0
-        val ears = when {
-            both -> "—"
-            leftEar && rightEar -> "L + R"
-            leftEar -> "L"
-            rightEar -> "R"
-            else -> "—"
-        }
+        val ears = wearLabel(status)
         val low = byte(6) and 15
         val high = byte(6) shr 4
         fun level(n: Int, old: Reading?) = if (n <= 10) Reading(10*n,at) else old
@@ -230,7 +232,14 @@ internal object HyperBle {
             case,lid,ears,(prev?.count ?: 0)+1)
         tr.row = row
         rows.value = tracks.values.mapNotNull { it.row }.sortedByDescending { it.rssi }
-        if (selected.value != tr.id || !newest) return
+        if (selected.value != tr.id) return
+        if (prev?.ears != ears || changes.isEmpty()) {
+            if (changes.size >= 5) changes.removeFirst()
+            val item = "${ears.replace(" + ","")} (${status.toString(16)}${if (!newest) "*" else if (now-at>3000) "!" else ""})"
+            changes.addLast(item)
+            ConnectionTrace.add("Wear #${tr.id} $item age=${now-at} ms")
+        }
+        if (!newest) return
         if (BluetoothConnectionManager.aacpSocket?.isConnected == true) {
             if (auto.value) { arm(false); report("BLE-автопауза выключена · подключён AACP") }
             if (notify.value) notifications(c,false)
@@ -239,14 +248,14 @@ internal object HyperBle {
         if (notify.value) runCatching { notice(c,row) }
         val interval = if (lastPacket < 0) "—" else "${at-lastPacket} мс"
         lastPacket = at
-        timing.value = "Интервал $interval · доставка ${now-at} мс · ${if (direct) "прямой" else "пачка $batchSize"} · циклов $cycles · смен адреса $switches"
+        timing.value = "Интервал $interval · доставка ${now-at} мс · ${if (direct) "прямой" else "пачка $batchSize"} · циклов $cycles · смен адреса $switches\nВ ушах: ${changes.joinToString(" → ")}"
         if (!auto.value || route == null || route != armedRoute) return
         if (now-at > 3000) {
             report("Устаревший пакет: ${now-at} мс")
             return
         }
         val bothWorn = ears == "L + R"
-        if (HyperBle.status.value.startsWith("Устаревший пакет") ||
+        if (HyperBle.status.value.startsWith("Сигнал восстановлен") || HyperBle.status.value.startsWith("Устаревший пакет") ||
             HyperBle.status.value == "Переход устарел") {
             report(if (bothWorn) "Готово · оба в ушах" else "Свежий сигнал · $ears")
         }
