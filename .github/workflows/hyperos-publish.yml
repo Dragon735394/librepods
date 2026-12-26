@@ -17,7 +17,7 @@ jobs:
         run: echo "run_id=$(jq -r '.run_id | tonumber' distribution/hyperos.json)" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v4
         with:
-          name: H3.6-signing-inputs
+          name: H3.7-signing-inputs
           run-id: ${{ steps.source.outputs.run_id }}
           github-token: ${{ github.token }}
           path: inputs
@@ -29,13 +29,13 @@ jobs:
           meta=distribution/hyperos.json
           echo "$(jq -r .before "$meta")  inputs/input-1.apk" | sha256sum -c -
           base64 -d distribution/signature.b64 > signature.patch
-          bspatch inputs/input-1.apk LibrePods-H3.6.apk signature.patch
-          echo "$(jq -r .after "$meta")  LibrePods-H3.6.apk" | sha256sum -c -
+          bspatch inputs/input-1.apk LibrePods-H3.7.apk signature.patch
+          echo "$(jq -r .after "$meta")  LibrePods-H3.7.apk" | sha256sum -c -
           signer="$ANDROID_HOME/build-tools/36.0.0/apksigner"
-          "$signer" verify --verbose --print-certs LibrePods-H3.6.apk | tee signer.log | grep -Fi 'Signer #1 certificate SHA-256 digest: 0a912084804243e2b8f7ecbd7d50a7ffea80542409d36afaaa971efb8d2f64b4'
+          "$signer" verify --verbose --print-certs LibrePods-H3.7.apk | tee signer.log | grep -Fi 'Signer #1 certificate SHA-256 digest: 0a912084804243e2b8f7ecbd7d50a7ffea80542409d36afaaa971efb8d2f64b4'
       - uses: actions/upload-artifact@v4
         with:
-          name: LibrePods-HyperOS-H3.6
-          path: LibrePods-H3.6.apk
+          name: LibrePods-HyperOS-H3.7
+          path: LibrePods-H3.7.apk
           if-no-files-found: error
           retention-days: 90

@@ -1,13 +1,13 @@
-# LibrePods H3.6 · HyperOS
+# LibrePods H3.7 · HyperOS
 
-Use only the signed **LibrePods-HyperOS-H3.6** artifact. The build job's inputs
-carry ephemeral certificates. H3.6 updates the installed H3.5 package in place.
-The stock full screen remains active when AACP connects. The H3.6 dashboard
+Use only the signed **LibrePods-HyperOS-H3.7** artifact. The build job's inputs
+carry ephemeral certificates. H3.7 updates the installed H3.6 package in place.
+The stock full screen remains active when AACP connects. The H3.7 dashboard
 replaces the disconnected screen for devices that used the compatibility bypass.
 
 ## BLE test on the phone
 
-- Open the case nearby. H3.6 accepts Apple proximity frames for 3620 and 3020.
+- Open the case nearby. H3.7 accepts Apple proximity frames for 3620 and 3020.
   The only nearby source previews automatically. Choose a source manually for
   notifications, playback or recording. IDs identify temporary broadcasts,
   not verified ownership. If automatic matching fails, select the new source manually.
@@ -29,7 +29,7 @@ replaces the disconnected screen for devices that used the compatibility bypass.
 ## Update process
 
 Review the source and run the existing Android workflow (do not reset its
-run counter). H3.6 uses 200000000 + 2 * run number + 1. Keep the previous signed
+run counter). H3.7 uses 200000000 + 2 * run number + 1. Keep the previous signed
 APK outside the checkout. Sign input-1.apk using bash tools/sign-hyperos.sh
 with arguments input, new output and previous signed APK. KEY_DIR points to
 the protected private signing folder. APKSIGNER_JAR and AAPT2 point to Build
@@ -50,3 +50,5 @@ H3.4 requests a flush every 750 ms while automation is enabled. Delivery depends
 H3.5 can follow a probable address change during automation on the same audio route. Two observations, similar RSSI and battery estimates, and a 6–45 second silence are required. This is unverified and can select another nearby pair. Check the switch counter and trace.
 
 H3.6 adds an immediate BLE listener during automation alongside the existing batch scan. Direct and batch observations share the timestamp guard. The panel identifies the latest delivery path. Play confirmation rearms the wear gate without cancelling a pending removal. Check several consecutive cycles on the phone.
+
+H3.7 follows dense BLE reports using elapsed observation windows. After 45 s it requires three observations over at least one second and stronger RSSI on the same audio route. Matching remains approximate. Late recovery clears old pause ownership. Wear history shows the ears still worn and hexadecimal flags. * indicates intermediate observations, ! indicates stale reports.
