@@ -29,6 +29,8 @@ internal object HyperBle {
     val recording = MutableStateFlow(false)
     private val tracks = linkedMapOf<String, Track>()
     private val log = ArrayDeque<String>()
+    private var routeSince = 0L
+    private var switches = 0
     private var sequence = 0
     private var start = 0L
     private var route: String? = null
@@ -56,6 +58,7 @@ internal object HyperBle {
     }
     @Synchronized fun route(address: String?) {
         if (route == address) return
+        routeSince = SystemClock.elapsedRealtime()
         route = address
         if (!auto.value) return
         reset()
@@ -85,6 +88,7 @@ internal object HyperBle {
         timing.value = ""
         lastPacket = -1L
         manualStatus.value = ""
+        switches = 0
         selected.value = id
         notifications(c,false)
     }
@@ -142,7 +146,38 @@ internal object HyperBle {
             val old = tracks.entries.firstOrNull { it.value.id != selected.value } ?: return
             tracks.remove(old.key)
         }
-        val tr = tracks.getOrPut(key) { Track(++sequence) }
+        val candidateTrack = tracks.getOrPut(key) { Track(++sequence) }
+        var tr = candidateTrack
+        val prior = tracks.entries.find { it.value.id == selected.value }
+        val old = prior?.value?.row
+        val first = candidateTrack.row
+        // A matching broadcast is a heuristic, never proof of identity.
+        if (auto.value && route != null && armedRoute == route && newest &&
+            prior != null && old != null && first != null && old.id != first.id &&
+            old.model == name && old.time >= routeSince && now-at <= 3000 &&
+            at-old.time in 6000L..45000L && first.time > old.time &&
+            at-first.time in 150L..15000L && signal >= -75 &&
+            kotlin.math.abs(signal-old.rssi) <= 14 && kotlin.math.abs(first.rssi-old.rssi) <= 14 &&
+            tracks.values.none { other -> other.id != old.id && other !== candidateTrack &&
+                other.row?.model == name && other.last >= at-15000 }) {
+            fun matches(l: Int?, r: Int?): Boolean {
+                val a = old.left ?: return false
+                val b = old.right ?: return false
+                if (l == null || r == null || at-minOf(a.at,b.at)>45000) return false
+                return kotlin.math.abs(minOf(l,r)-minOf(a.value,b.value)) <= 10 &&
+                    kotlin.math.abs(maxOf(l,r)-maxOf(a.value,b.value)) <= 10
+            }
+            val lo = byte(6) and 15
+            val hi = byte(6) shr 4
+            if (lo <= 10 && hi <= 10 && matches(lo*10,hi*10) &&
+                matches(first.left?.value,first.right?.value)) {
+                tr = prior.value
+                tracks.remove(prior.key)
+                tracks[key] = tr
+                switches++
+                ConnectionTrace.add("BLE probable address change #${first.id} -> #${old.id}, gap ${at-old.time} ms")
+            }
+        }
         val prev = tr.row
         if (at <= tr.last) return
         if (at - tr.last > 15000) {
@@ -202,7 +237,7 @@ internal object HyperBle {
         if (notify.value) runCatching { notice(c,row) }
         val interval = if (lastPacket < 0) "—" else "${at-lastPacket} мс"
         lastPacket = at
-        timing.value = "Интервал $interval · доставка ${now-at} мс · в пачке $batchSize"
+        timing.value = "Интервал $interval · доставка ${now-at} мс · в пачке $batchSize · смен адреса $switches"
         if (!auto.value || route == null || route != armedRoute) return
         if (now-at > 3000) {
             report("Устаревший пакет: ${now-at} мс")

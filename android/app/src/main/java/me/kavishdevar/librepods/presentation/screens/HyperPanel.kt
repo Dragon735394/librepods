@@ -47,7 +47,7 @@ internal fun HyperPanel(troubleshoot: (() -> Unit)? = null) {
         }.onSuccess { toast("CSV сохранён") }.onFailure { toast("Ошибка сохранения") }
     }
     Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement=Arrangement.spacedBy(10.dp)) {
-        Text(if (live) "BLE  ·  H3.4" else "Офлайн  ·  H3.4", style=type.labelLarge,color=colors.primary)
+        Text(if (live) "BLE  ·  H3.5" else "Офлайн  ·  H3.5", style=type.labelLarge,color=colors.primary)
         Text(current?.model ?: "AirPods 5",style=type.headlineMedium,color=colors.onSurface)
         if (current != null) {
             Text("Источник #${current.id}  ·  ${current.rssi} dBm  ·  ${age(current.time)} назад",style=type.bodySmall)
@@ -105,7 +105,7 @@ internal fun HyperPanel(troubleshoot: (() -> Unit)? = null) {
                     OutlinedButton(onClick={HyperBle.testMedia(ctx,true)}) { Text("Тест Play") }
                 }
                 if (manual.isNotBlank()) Text(manual,style=type.bodySmall)
-                Text("Выбор действует до смены BLE-адреса или перезапуска службы. Для автопаузы сначала надень оба наушника.",style=type.bodySmall)
+                Text("При автопаузе приложение ищет продолжение сигнала по модели, заряду и силе сигнала. Возможна ошибка выбора. Для автопаузы сначала надень оба наушника.",style=type.bodySmall)
             }
         }
         if (troubleshoot != null) {
