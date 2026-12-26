@@ -119,7 +119,7 @@ internal object HyperBle {
             ",TRACE,,,,," + it.replace(',', ' ')
         }
 
-    @Synchronized fun receive(c: Context, address: String, data: ByteArray, signal: Int, at: Long) {
+    @Synchronized fun receive(c: Context, address: String, data: ByteArray, signal: Int, at: Long, batchSize: Int = 1, newest: Boolean = true) {
         if (data.size < 27 || data[0].toInt()!=7 || data[1].toInt()!=25) return
         fun byte(i: Int) = data[i].toInt() and 255
         val model = (byte(3) shl 8) or byte(4)
@@ -193,7 +193,7 @@ internal object HyperBle {
             case,lid,ears,(prev?.count ?: 0)+1)
         tr.row = row
         rows.value = tracks.values.mapNotNull { it.row }.sortedByDescending { it.rssi }
-        if (selected.value != tr.id) return
+        if (selected.value != tr.id || !newest) return
         if (BluetoothConnectionManager.aacpSocket?.isConnected == true) {
             if (auto.value) { arm(false); report("BLE-автопауза выключена · подключён AACP") }
             if (notify.value) notifications(c,false)
@@ -202,13 +202,17 @@ internal object HyperBle {
         if (notify.value) runCatching { notice(c,row) }
         val interval = if (lastPacket < 0) "—" else "${at-lastPacket} мс"
         lastPacket = at
-        timing.value = "Интервал $interval · доставка ${now-at} мс"
+        timing.value = "Интервал $interval · доставка ${now-at} мс · в пачке $batchSize"
         if (!auto.value || route == null || route != armedRoute) return
         if (now-at > 3000) {
             report("Устаревший пакет: ${now-at} мс")
             return
         }
         val bothWorn = ears == "L + R"
+        if (HyperBle.status.value.startsWith("Устаревший пакет") ||
+            HyperBle.status.value == "Переход устарел") {
+            report(if (bothWorn) "Готово · оба в ушах" else "Свежий сигнал · $ears")
+        }
         val ticket = gate.observe(bothWorn)
         if (ticket != null) {
             val wait = if (bothWorn) 650L else 350L

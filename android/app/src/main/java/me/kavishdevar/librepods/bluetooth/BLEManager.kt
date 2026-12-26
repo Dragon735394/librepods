@@ -122,6 +122,23 @@ class BLEManager(private val context: Context) {
         }
     }
 
+    private val flushTask = object : Runnable {
+        @SuppressLint("MissingPermission")
+        override fun run() {
+            val callback = mScanCallback ?: return
+            val scanner = mBluetoothLeScanner ?: return
+            if (HyperBle.auto.value) {
+                try {
+                    scanner.flushPendingScanResults(callback)
+                } catch (e: RuntimeException) {
+                    ConnectionTrace.add("BLE flush failed: ${e.javaClass.simpleName}")
+                    return // Standard batch delivery remains active.
+                }
+            }
+            if (callback === mScanCallback) cleanupHandler.postDelayed(this, 750L)
+        }
+    }
+
     fun setAirPodsStatusListener(listener: AirPodsStatusListener) {
         airPodsStatusListener = listener
     }
@@ -130,6 +147,7 @@ class BLEManager(private val context: Context) {
     @Synchronized fun startScanning() {
         val now = android.os.SystemClock.elapsedRealtime()
         if (now-lastStart < 12000L) return
+        cleanupHandler.removeCallbacks(flushTask)
         lastStart = now
         HyperBle.scan.value = "BLE · запуск сканера"
         cleanupHandler.removeCallbacks(cleanupRunnable)
@@ -186,12 +204,16 @@ class BLEManager(private val context: Context) {
 
                 override fun onBatchScanResults(results: List<ScanResult>) {
                     processedAddresses.clear()
-                    for (result in results) {
-                        processScanResult(result)
+                    val ordered = results.sortedBy { it.timestampNanos }
+                    val latest = ordered.associateBy { it.device }
+                    for (result in ordered) {
+                        processScanResult(result, results.size, latest[result.device] === result)
                     }
                 }
 
                 override fun onScanFailed(errorCode: Int) {
+                    if (this !== mScanCallback) return
+                    cleanupHandler.removeCallbacks(flushTask)
                     HyperBle.scan.value = "Ошибка BLE: $errorCode"
                     ConnectionTrace.add("BLE scan failed: $errorCode")
                     Log.e(TAG, "BLE scan failed with error code: $errorCode")
@@ -205,6 +227,7 @@ class BLEManager(private val context: Context) {
             }
             HyperBle.scan.value = "Сканер запрошен · жду пакет"
             mBluetoothLeScanner?.startScan(listOf(scanFilter), scanSettings, mScanCallback)
+            cleanupHandler.postDelayed(flushTask, 750L)
             ConnectionTrace.add("BLE scan requested")
             Log.d(TAG, "BLE scanner started successfully")
 
@@ -217,7 +240,8 @@ class BLEManager(private val context: Context) {
     }
 
     @SuppressLint("MissingPermission")
-    fun stopScanning() {
+    @Synchronized fun stopScanning() {
+        cleanupHandler.removeCallbacks(flushTask)
         try {
             if (mBluetoothLeScanner != null && mScanCallback != null) {
                 Log.d(TAG, "Stopping BLE scanner")
@@ -270,14 +294,14 @@ class BLEManager(private val context: Context) {
         return Pair(charging, level)
     }
 
-    private fun processScanResult(result: ScanResult) {
+    private fun processScanResult(result: ScanResult, batchSize: Int = 1, newest: Boolean = true) {
         try {
             HyperBle.scan.value = "Получен BLE-пакет · проверка формата"
             val scanRecord = result.scanRecord ?: return
             val address = result.device.address
 
             val manufacturerData = scanRecord.getManufacturerSpecificData(76) ?: return
-            HyperBle.receive(context,address,manufacturerData,result.rssi,result.timestampNanos/1000000L)
+            HyperBle.receive(context,address,manufacturerData,result.rssi,result.timestampNanos/1000000L,batchSize,newest)
             if (processedAddresses.contains(address) || manufacturerData.size <= 20) return
             if (!verifiedAddresses.contains(address)) {
                 val irk = getIrkFromPreferences()

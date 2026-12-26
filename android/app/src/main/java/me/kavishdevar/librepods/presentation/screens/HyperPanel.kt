@@ -47,7 +47,7 @@ internal fun HyperPanel(troubleshoot: (() -> Unit)? = null) {
         }.onSuccess { toast("CSV сохранён") }.onFailure { toast("Ошибка сохранения") }
     }
     Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement=Arrangement.spacedBy(10.dp)) {
-        Text(if (live) "BLE  ·  H3.3" else "Офлайн  ·  H3.3", style=type.labelLarge,color=colors.primary)
+        Text(if (live) "BLE  ·  H3.4" else "Офлайн  ·  H3.4", style=type.labelLarge,color=colors.primary)
         Text(current?.model ?: "AirPods 5",style=type.headlineMedium,color=colors.onSurface)
         if (current != null) {
             Text("Источник #${current.id}  ·  ${current.rssi} dBm  ·  ${age(current.time)} назад",style=type.bodySmall)

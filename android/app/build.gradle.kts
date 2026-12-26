@@ -51,7 +51,7 @@ android {
         applicationId = "me.kavishdevar.librepods"
         targetSdk = 37
         versionCode = providers.gradleProperty("hyperCode").orNull?.toInt() ?: appVersionCode
-        versionName = "$appVersionName-H3.3"
+        versionName = "$appVersionName-H3.4"
     }
     buildTypes {
         release {
