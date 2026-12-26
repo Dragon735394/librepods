@@ -201,7 +201,7 @@ internal object HyperBle {
             ConnectionTrace.add("Wear transition: $ears, delay ${wait}ms")
             handler.postDelayed({ settle(c.applicationContext, ticket, at) }, wait)
         } else if (bothWorn && gate.baseline == true && paused == 0L &&
-            status.value == "Жду оба наушника в ушах") report("Готово · оба в ушах")
+            HyperBle.status.value == "Жду оба наушника в ушах") report("Готово · оба в ушах")
     }
 
     private fun notice(c: Context, r: Row) {
