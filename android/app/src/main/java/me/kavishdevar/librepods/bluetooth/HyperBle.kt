@@ -35,7 +35,8 @@ internal object HyperBle {
     private var armedRoute: String? = null
     private var lastNotice = ""
     private var noticeAt = 0L
-    private var paused = 0L
+    private val pause = PauseWindow()
+    val manualStatus = MutableStateFlow("")
     private val gate = WearGate()
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
     val status = MutableStateFlow("Автопауза выключена")
@@ -50,16 +51,22 @@ internal object HyperBle {
     }
     private fun reset() {
         command++
-        paused = 0
+        pause.clear()
         gate.reset()
     }
     @Synchronized fun route(address: String?) {
-        if (route != address) {
-            if (auto.value) report("Автопауза отключена: смена аудиоустройства")
-            reset()
-            auto.value = false
-            armedRoute = null
-            route = address
+        if (route == address) return
+        route = address
+        if (!auto.value) return
+        reset()
+        when {
+            address == null -> report("Ожидание · нет аудиоподключения")
+            address == armedRoute -> report("Жду оба наушника в ушах")
+            else -> {
+                armedRoute = null
+                auto.value = false
+                report("Автопауза выключена · другое аудиоустройство")
+            }
         }
     }
     @Synchronized fun arm(enable: Boolean) {
@@ -77,6 +84,7 @@ internal object HyperBle {
         arm(false)
         timing.value = ""
         lastPacket = -1L
+        manualStatus.value = ""
         selected.value = id
         notifications(c,false)
     }
@@ -187,7 +195,7 @@ internal object HyperBle {
         rows.value = tracks.values.mapNotNull { it.row }.sortedByDescending { it.rssi }
         if (selected.value != tr.id) return
         if (BluetoothConnectionManager.aacpSocket?.isConnected == true) {
-            arm(false)
+            if (auto.value) { arm(false); report("BLE-автопауза выключена · подключён AACP") }
             if (notify.value) notifications(c,false)
             return
         }
@@ -195,10 +203,8 @@ internal object HyperBle {
         val interval = if (lastPacket < 0) "—" else "${at-lastPacket} мс"
         lastPacket = at
         timing.value = "Интервал $interval · доставка ${now-at} мс"
-        if (!auto.value) return
+        if (!auto.value || route == null || route != armedRoute) return
         if (now-at > 3000) {
-            gate.reset()
-            paused = 0
             report("Устаревший пакет: ${now-at} мс")
             return
         }
@@ -208,7 +214,7 @@ internal object HyperBle {
             val wait = if (bothWorn) 650L else 350L
             ConnectionTrace.add("Wear transition: $ears, delay ${wait}ms")
             handler.postDelayed({ settle(c.applicationContext, ticket, at) }, wait)
-        } else if (bothWorn && gate.baseline == true && paused == 0L &&
+        } else if (bothWorn && gate.baseline == true &&
             HyperBle.status.value == "Жду оба наушника в ушах") report("Готово · оба в ушах")
     }
 
@@ -233,31 +239,42 @@ internal object HyperBle {
         if (!auto.value || armedRoute == null || armedRoute != route ||
             BluetoothConnectionManager.aacpSocket?.isConnected == true) return
         if (SystemClock.elapsedRealtime()-at > 4500) {
-            paused = 0
+            gate.reset(!both)
             report("Переход устарел")
             return
         }
         dispatch(c,both,false)
     }
-    @Synchronized fun testPause(c: Context) {
+    @Synchronized fun testMedia(c: Context, play: Boolean) {
         reset()
-        dispatch(c.applicationContext,false,true)
+        if (auto.value) {
+            val row = rows.value.find { it.id == selected.value }
+            if (row != null && SystemClock.elapsedRealtime()-row.time < 15000)
+                gate.reset(row.ears == "L + R")
+            report("После теста · ожидаю новый цикл")
+        }
+        dispatch(c.applicationContext,play,true)
     }
     private fun dispatch(c: Context, play: Boolean, test: Boolean) {
         val am = c.getSystemService(AudioManager::class.java)
         val now = SystemClock.elapsedRealtime()
-        val since = now-paused
-        val owned = paused > 0 && since in 1L..30000L
-        paused = 0
-        val seq = ++command
+        fun result(message: String) {
+            if (!test) report(message) else {
+                manualStatus.value = message
+                ConnectionTrace.add(message)
+            }
+        }
         if (am.mode != AudioManager.MODE_NORMAL) {
-            report("Команда пропущена · режим аудио ${am.mode}")
+            pause.clear()
+            result("Команда пропущена · режим аудио ${am.mode}")
             return
         }
-        if (play && (!owned || am.isMusicActive)) {
-            report("Готово · нет своей паузы для возврата")
+        if (play && !test && !pause.consume(now,am.isMusicActive)) {
+            report(if (am.isMusicActive) "Оба в ушах · музыка уже играет" else "Оба в ушах · нет подтверждённой автопаузы")
             return
         }
+        val seq = ++command
+        pause.clear()
         if (!test) {
             val outputs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
                 .filter { it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP }
@@ -272,21 +289,35 @@ internal object HyperBle {
             }
         }
         val key = if (play) KeyEvent.KEYCODE_MEDIA_PLAY else KeyEvent.KEYCODE_MEDIA_PAUSE
-        val label = if (test) "Тест паузы" else if (play) "Возврат" else "Пауза"
+        val label = (if (test) "Тест · " else "") + if (play) "Возврат" else "Пауза"
         try {
             for (action in 0..1) am.dispatchMediaKeyEvent(KeyEvent(action,key))
-            report("$label · команда отправлена")
-            handler.postDelayed({
-                synchronized(this) {
-                    if (command == seq) {
-                        val ok = am.isMusicActive == play
-                        if (ok && !play && !test && auto.value) paused = now
-                        report("$label · " + if (ok) "аудио в ожидаемом состоянии" else "нет подтверждения от Android")
+            if (!play && !test) pause.request(now)
+            result("$label · команда отправлена")
+            fun verify(step: Int) {
+                handler.postDelayed({
+                    synchronized(this) {
+                        if (command == seq) {
+                            val active = am.isMusicActive
+                            val time = SystemClock.elapsedRealtime()
+                            val ok = if (!play && !test) pause.check(time,active) else active == play
+                            when {
+                                ok -> result(if (!test && !play) "Автопауза · жду L + R до 30 с"
+                                    else "$label · аудио в ожидаемом состоянии")
+                                step < 6 -> verify(step+1)
+                                else -> {
+                                    pause.clear()
+                                    result("$label · Android не подтвердил за ${time-now} мс")
+                                }
+                            }
+                        }
                     }
-                }
-            }, 500L)
+                }, 350L)
+            }
+            verify(1)
         } catch (e: RuntimeException) {
-            report("$label · ${e.javaClass.simpleName}")
+            pause.clear()
+            result("$label · ${e.javaClass.simpleName}")
         }
     }
 }

@@ -27,3 +27,26 @@ internal class WearGate {
         return result
     }
 }
+
+/** One pause belongs to a single route and wear cycle. All times use elapsedRealtime. */
+internal class PauseWindow {
+    private var requested: Long? = null
+    private var confirmed = false
+    fun clear() { requested = null; confirmed = false }
+    fun request(now: Long) { requested = now; confirmed = false }
+    fun check(now: Long, active: Boolean): Boolean {
+        val start = requested ?: return false
+        if (now-start !in 0L..30000L || (active && confirmed)) {
+            clear()
+            return false
+        }
+        if (!active && now-start <= 2500) confirmed = true
+        if (!confirmed && now-start > 2500) clear()
+        return confirmed
+    }
+    fun consume(now: Long, active: Boolean): Boolean {
+        val ok = check(now,active) && !active
+        clear()
+        return ok
+    }
+}

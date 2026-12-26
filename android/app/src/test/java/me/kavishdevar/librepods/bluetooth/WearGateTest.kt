@@ -39,3 +39,45 @@ class WearGateTest {
         assertNull(g.settle(t))
     }
 }
+
+class PauseWindowTest {
+    @Test fun delayedPlayerAndRepeatedCycles() {
+        val w=PauseWindow()
+        repeat(4) {
+            val now=it*10000L
+            w.request(now)
+            assertFalse(w.check(now+500,true))
+            assertTrue(w.check(now+1500,false))
+            assertTrue(w.consume(now+6000,false))
+            assertFalse(w.consume(now+6500,false))
+        }
+    }
+    @Test fun manualOrExpiredPauseCannotResume() {
+        val w=PauseWindow()
+        assertFalse(w.consume(500,false))
+        w.request(1000)
+        assertFalse(w.check(4000,false))
+        w.request(5000)
+        assertTrue(w.check(5400,false))
+        assertFalse(w.consume(36000,false))
+    }
+    @Test fun resetAndPlaybackInvalidateOwnership() {
+        val w=PauseWindow()
+        w.request(0)
+        w.check(400,false)
+        w.clear()
+        assertFalse(w.consume(600,false))
+        w.request(1000)
+        w.check(1500,false)
+        w.check(3000,true)
+        assertFalse(w.consume(4000,false))
+    }
+    @Test fun repeatedRemovalAfterReturn() {
+        val g=WearGate()
+        g.reset(true)
+        repeat(5) {
+            assertEquals(false,g.settle(g.observe(false)!!))
+            assertEquals(true,g.settle(g.observe(true)!!))
+        }
+    }
+}

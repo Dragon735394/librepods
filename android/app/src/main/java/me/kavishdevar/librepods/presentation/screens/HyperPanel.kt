@@ -22,6 +22,7 @@ internal fun HyperPanel(troubleshoot: (() -> Unit)? = null) {
     val ctx = LocalContext.current
     val rows by HyperBle.rows.collectAsState()
     val selected by HyperBle.selected.collectAsState()
+    val manual by HyperBle.manualStatus.collectAsState()
     val status by HyperBle.status.collectAsState()
     val scan by HyperBle.scan.collectAsState()
     val timing by HyperBle.timing.collectAsState()
@@ -46,7 +47,7 @@ internal fun HyperPanel(troubleshoot: (() -> Unit)? = null) {
         }.onSuccess { toast("CSV сохранён") }.onFailure { toast("Ошибка сохранения") }
     }
     Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement=Arrangement.spacedBy(10.dp)) {
-        Text(if (live) "BLE  ·  H3.2" else "Офлайн  ·  H3.2", style=type.labelLarge,color=colors.primary)
+        Text(if (live) "BLE  ·  H3.3" else "Офлайн  ·  H3.3", style=type.labelLarge,color=colors.primary)
         Text(current?.model ?: "AirPods 5",style=type.headlineMedium,color=colors.onSurface)
         if (current != null) {
             Text("Источник #${current.id}  ·  ${current.rssi} dBm  ·  ${age(current.time)} назад",style=type.bodySmall)
@@ -99,7 +100,11 @@ internal fun HyperPanel(troubleshoot: (() -> Unit)? = null) {
                 Text(status, color=colors.primary, style=type.bodyMedium)
                 if (timing.isNotBlank()) Text(timing,style=type.bodySmall)
                 if (!live) Text("Сигнал устарел · ожидаю тот же источник",style=type.bodySmall)
-                OutlinedButton(onClick={HyperBle.testPause(ctx)}) { Text("Проверить паузу плеера") }
+                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick={HyperBle.testMedia(ctx,false)}) { Text("Тест паузы") }
+                    OutlinedButton(onClick={HyperBle.testMedia(ctx,true)}) { Text("Тест Play") }
+                }
+                if (manual.isNotBlank()) Text(manual,style=type.bodySmall)
                 Text("Выбор действует до смены BLE-адреса или перезапуска службы. Для автопаузы сначала надень оба наушника.",style=type.bodySmall)
             }
         }
