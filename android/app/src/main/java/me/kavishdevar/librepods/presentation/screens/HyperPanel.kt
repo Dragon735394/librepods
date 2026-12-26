@@ -22,6 +22,8 @@ internal fun HyperPanel(troubleshoot: (() -> Unit)? = null) {
     val ctx = LocalContext.current
     val rows by HyperBle.rows.collectAsState()
     val selected by HyperBle.selected.collectAsState()
+    val status by HyperBle.status.collectAsState()
+    val timing by HyperBle.timing.collectAsState()
     val auto by HyperBle.auto.collectAsState()
     val notify by HyperBle.notify.collectAsState()
     val recording by HyperBle.recording.collectAsState()
@@ -43,7 +45,7 @@ internal fun HyperPanel(troubleshoot: (() -> Unit)? = null) {
         }.onSuccess { toast("CSV сохранён") }.onFailure { toast("Ошибка сохранения") }
     }
     Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement=Arrangement.spacedBy(10.dp)) {
-        Text(if (live) "BLE  ·  H3" else "Офлайн  ·  H3", style=type.labelLarge,color=colors.primary)
+        Text(if (live) "BLE  ·  H3.1" else "Офлайн  ·  H3.1", style=type.labelLarge,color=colors.primary)
         Text(current?.model ?: "AirPods 5",style=type.headlineMedium,color=colors.onSurface)
         if (current != null) {
             Text("Источник #${current.id}  ·  ${current.rssi} dBm  ·  ${age(current.time)} назад",style=type.bodySmall)
@@ -69,7 +71,7 @@ internal fun HyperPanel(troubleshoot: (() -> Unit)? = null) {
         }
         if (selected != 0) {
             TextButton(onClick={HyperBle.select(ctx,0)},enabled=!recording) { Text("Снять выбор #$selected") }
-            if (live) {
+            Column {
                 Row(verticalAlignment=Alignment.CenterVertically) {
                     Text("Заряд в уведомлениях",Modifier.weight(1f))
                     Switch(checked=notify,onCheckedChange={HyperBle.notifications(ctx,it)})
@@ -81,6 +83,10 @@ internal fun HyperPanel(troubleshoot: (() -> Unit)? = null) {
                         if (it && !HyperBle.auto.value) toast("Подключи AirPods для музыки и нажми Retry connection")
                     })
                 }
+                Text(status, color=colors.primary, style=type.bodyMedium)
+                if (timing.isNotBlank()) Text(timing,style=type.bodySmall)
+                if (!live) Text("Сигнал устарел · ожидаю тот же источник",style=type.bodySmall)
+                OutlinedButton(onClick={HyperBle.testPause(ctx)}) { Text("Проверить паузу плеера") }
                 Text("Выбор действует до смены BLE-адреса или перезапуска службы. Для автопаузы сначала надень оба наушника.",style=type.bodySmall)
             }
         }
