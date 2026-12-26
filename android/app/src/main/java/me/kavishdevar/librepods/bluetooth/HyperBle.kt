@@ -39,6 +39,7 @@ internal object HyperBle {
     private val gate = WearGate()
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
     val status = MutableStateFlow("Автопауза выключена")
+    val scan = MutableStateFlow("Ожидание запуска BLE")
     val timing = MutableStateFlow("")
     private var command = 0L
     private var lastPacket = -1L
@@ -117,10 +118,17 @@ internal object HyperBle {
         val name = when(model) {
             0x3620 -> "AirPods 5"
             0x3020 -> "AirPods 5 Wireless"
-            else -> return
+            else -> {
+                scan.value = "Другой код модели · 0x${model.toString(16)}"
+                return
+            }
         }
         val now = SystemClock.elapsedRealtime()
-        if (now-at !in 0L..15000L) return
+        if (now-at !in 0L..15000L) {
+            scan.value = "Пакет $name · возраст ${now-at} мс вне диапазона"
+            return
+        }
+        scan.value = "Получен сигнал $name"
         val key = "$model/$address"
         if (key !in tracks && tracks.size >= 16) {
             val old = tracks.entries.firstOrNull { it.value.id != selected.value } ?: return

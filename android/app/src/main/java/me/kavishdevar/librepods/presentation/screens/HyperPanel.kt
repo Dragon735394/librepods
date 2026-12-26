@@ -23,6 +23,7 @@ internal fun HyperPanel(troubleshoot: (() -> Unit)? = null) {
     val rows by HyperBle.rows.collectAsState()
     val selected by HyperBle.selected.collectAsState()
     val status by HyperBle.status.collectAsState()
+    val scan by HyperBle.scan.collectAsState()
     val timing by HyperBle.timing.collectAsState()
     val auto by HyperBle.auto.collectAsState()
     val notify by HyperBle.notify.collectAsState()
@@ -45,7 +46,7 @@ internal fun HyperPanel(troubleshoot: (() -> Unit)? = null) {
         }.onSuccess { toast("CSV сохранён") }.onFailure { toast("Ошибка сохранения") }
     }
     Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement=Arrangement.spacedBy(10.dp)) {
-        Text(if (live) "BLE  ·  H3.1" else "Офлайн  ·  H3.1", style=type.labelLarge,color=colors.primary)
+        Text(if (live) "BLE  ·  H3.2" else "Офлайн  ·  H3.2", style=type.labelLarge,color=colors.primary)
         Text(current?.model ?: "AirPods 5",style=type.headlineMedium,color=colors.onSurface)
         if (current != null) {
             Text("Источник #${current.id}  ·  ${current.rssi} dBm  ·  ${age(current.time)} назад",style=type.bodySmall)
@@ -64,6 +65,18 @@ internal fun HyperPanel(troubleshoot: (() -> Unit)? = null) {
             Text("Оценка с шагом 10%. Принадлежность сигнала не подтверждена.",style=type.bodySmall)
         }
         if (!live) Text(if (nearby.isEmpty()) "Открой кейс рядом с телефоном. Для сканирования нужен доступ к Bluetooth." else "Выбери источник ниже.")
+        if (!live || troubleshoot == null) {
+            var restart by remember { mutableStateOf(-15000L) }
+            Text(scan,style=type.bodySmall)
+            OutlinedButton(enabled=now-restart>=15000L,onClick={
+                val svc = ServiceManager.getService()
+                if (svc == null) toast("Служба не запущена · открой приложение заново")
+                else {
+                    restart=now
+                    svc.restartDiscovery()
+                }
+            }) { Text(if (now-restart<15000L) "Проверка BLE…" else "Перезапустить поиск BLE") }
+        }
         nearby.forEach { r ->
             if (r.id != selected) OutlinedButton(onClick={HyperBle.select(ctx,r.id)},enabled=!recording) {
                 Text("Выбрать #${r.id} · ${r.model} · ${r.rssi} dBm")

@@ -235,6 +235,12 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
     private var handleIncomingCallOnceConnected = false
 
     lateinit var bleManager: BLEManager
+    fun restartDiscovery() {
+        if (startupStopped || !::bleManager.isInitialized) return
+        CoroutineScope(Dispatchers.IO).launch {
+            if (!startupStopped) bleManager.startScanning()
+        }
+    }
 
     companion object {
         init {

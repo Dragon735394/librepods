@@ -112,6 +112,7 @@ class BLEManager(private val context: Context) {
         0x06 to "Call", 0x07 to "Ringing", 0x09 to "Hanging Up", 0xFF to "Unknown"
     )
 
+    private var lastStart = -12000L
     private val cleanupHandler = Handler(Looper.getMainLooper())
     private val cleanupRunnable = object : Runnable {
         override fun run() {
@@ -126,7 +127,12 @@ class BLEManager(private val context: Context) {
     }
 
     @SuppressLint("MissingPermission")
-    fun startScanning() {
+    @Synchronized fun startScanning() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now-lastStart < 12000L) return
+        lastStart = now
+        HyperBle.scan.value = "BLE · запуск сканера"
+        cleanupHandler.removeCallbacks(cleanupRunnable)
         try {
             Log.d(TAG, "Starting BLE scanner")
 
@@ -134,6 +140,7 @@ class BLEManager(private val context: Context) {
             val btAdapter = btManager.adapter
 
             if (btAdapter == null) {
+                HyperBle.scan.value = "Нет адаптера"
                 Log.d(TAG, "No Bluetooth adapter available")
                 return
             }
@@ -144,6 +151,7 @@ class BLEManager(private val context: Context) {
             }
 
             if (!btAdapter.isEnabled) {
+                HyperBle.scan.value = "Bluetooth выключен"
                 Log.d(TAG, "Bluetooth is disabled")
                 return
             }
@@ -155,7 +163,7 @@ class BLEManager(private val context: Context) {
                 .setMatchMode(ScanSettings.MATCH_MODE_AGGRESSIVE)
                 .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
                 .setNumOfMatches(ScanSettings.MATCH_NUM_MAX_ADVERTISEMENT)
-                .setReportDelay(0L)
+                .setReportDelay(500L)
                 .build()
 
             val manufacturerData = ByteArray(27)
@@ -173,7 +181,6 @@ class BLEManager(private val context: Context) {
 
             mScanCallback = object : ScanCallback() {
                 override fun onScanResult(callbackType: Int, result: ScanResult) {
-                    processedAddresses.clear()
                     processScanResult(result)
                 }
 
@@ -185,21 +192,25 @@ class BLEManager(private val context: Context) {
                 }
 
                 override fun onScanFailed(errorCode: Int) {
+                    HyperBle.scan.value = "Ошибка BLE: $errorCode"
                     ConnectionTrace.add("BLE scan failed: $errorCode")
                     Log.e(TAG, "BLE scan failed with error code: $errorCode")
                 }
             }
 
             if (mBluetoothLeScanner == null) {
+                HyperBle.scan.value = "Сканер недоступен"
                 ConnectionTrace.add("BLE scanner unavailable")
                 return
             }
+            HyperBle.scan.value = "Сканер запрошен · жду пакет"
             mBluetoothLeScanner?.startScan(listOf(scanFilter), scanSettings, mScanCallback)
             ConnectionTrace.add("BLE scan requested")
             Log.d(TAG, "BLE scanner started successfully")
 
             cleanupHandler.postDelayed(cleanupRunnable, CLEANUP_INTERVAL_MS)
         } catch (t: Throwable) {
+            HyperBle.scan.value = "Ошибка запуска: ${t.javaClass.simpleName}"
             ConnectionTrace.add("BLE startup error: ${t.javaClass.simpleName}")
             Log.e(TAG, "Error starting BLE scanner", t)
         }
@@ -261,6 +272,7 @@ class BLEManager(private val context: Context) {
 
     private fun processScanResult(result: ScanResult) {
         try {
+            HyperBle.scan.value = "Получен BLE-пакет · проверка формата"
             val scanRecord = result.scanRecord ?: return
             val address = result.device.address
 
