@@ -1832,9 +1832,9 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
     @OptIn(ExperimentalMaterial3Api::class)
     fun startForegroundNotification() {
         val disconnectedNotificationChannel = NotificationChannel(
-            "background_service_status",
+            "hyperos_service_v2",
             "Background Service Status",
-            NotificationManager.IMPORTANCE_NONE
+            NotificationManager.IMPORTANCE_LOW
         )
 
         val connectedNotificationChannel = NotificationChannel(
@@ -1862,7 +1862,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         val notificationSettingsIntent =
             Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
                 putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
-                putExtra(Settings.EXTRA_CHANNEL_ID, "background_service_status")
+                putExtra(Settings.EXTRA_CHANNEL_ID, "hyperos_service_v2")
             }
         val pendingIntentNotifDisable = PendingIntent.getActivity(
             this,
@@ -1871,9 +1871,9 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val notification = NotificationCompat.Builder(this, "background_service_status")
-            .setSmallIcon(R.drawable.airpods).setContentTitle("Background Service Running")
-            .setContentText("Useless notification, disable it by clicking on it.")
+        val notification = NotificationCompat.Builder(this, "hyperos_service_v2")
+            .setSmallIcon(R.drawable.airpods).setContentTitle("LibrePods · служба Bluetooth")
+            .setContentText("Фоновая служба запущена. Нажми для настройки уведомлений.")
             .setContentIntent(pendingIntentNotifDisable).setCategory(Notification.CATEGORY_SERVICE)
             .setPriority(NotificationCompat.PRIORITY_LOW).setOngoing(true).build()
 

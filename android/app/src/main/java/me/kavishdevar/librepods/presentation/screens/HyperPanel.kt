@@ -26,6 +26,9 @@ internal fun HyperPanel(troubleshoot: (() -> Unit)? = null) {
     val status by HyperBle.status.collectAsState()
     val scan by HyperBle.scan.collectAsState()
     val timing by HyperBle.timing.collectAsState()
+    val linked by HyperBle.linked.collectAsState()
+    val cpu by HyperBle.cpuHeld.collectAsState()
+    val dark by HyperBle.darkPackets.collectAsState()
     val auto by HyperBle.auto.collectAsState()
     val notify by HyperBle.notify.collectAsState()
     val recording by HyperBle.recording.collectAsState()
@@ -47,7 +50,7 @@ internal fun HyperPanel(troubleshoot: (() -> Unit)? = null) {
         }.onSuccess { toast("CSV сохранён") }.onFailure { toast("Ошибка сохранения") }
     }
     Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement=Arrangement.spacedBy(10.dp)) {
-        Text(if (live) "BLE  ·  H3.7" else "Офлайн  ·  H3.7", style=type.labelLarge,color=colors.primary)
+        Text(if (live) "BLE  ·  H3.8" else "Офлайн  ·  H3.8", style=type.labelLarge,color=colors.primary)
         Text(current?.model ?: "AirPods 5",style=type.headlineMedium,color=colors.onSurface)
         if (current != null) {
             Text("Источник #${current.id}  ·  ${current.rssi} dBm  ·  ${age(current.time)} назад",style=type.bodySmall)
@@ -78,7 +81,18 @@ internal fun HyperPanel(troubleshoot: (() -> Unit)? = null) {
                 }
             }) { Text(if (now-restart<15000L) "Проверка BLE…" else "Перезапустить поиск BLE") }
         }
+        if (auto) {
+            Text("CPU: ${if (cpu) "активен" else "ожидание"} · пакетов с погашенным экраном: $dark",style=type.bodySmall)
+            TextButton(onClick={
+                runCatching { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.parse("package:${ctx.packageName}"))) }
+            }) { Text("Настройки приложения · батарея") }
+            if (linked != 0) TextButton(onClick={HyperBle.link(0)}) { Text("Отвязать сигнал #$linked") }
+        }
         nearby.forEach { r ->
+            if (auto && live && linked == 0 && r.id != selected && r.model == current?.model) {
+                OutlinedButton(onClick={HyperBle.link(r.id)}) { Text("Связать #${r.id} · ${r.ears} как вторую часть пары") }
+            }
             if (r.id != selected) OutlinedButton(onClick={HyperBle.select(ctx,r.id)},enabled=!recording) {
                 Text("Выбрать #${r.id} · ${r.model} · ${r.rssi} dBm")
             }

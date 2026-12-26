@@ -25,6 +25,16 @@ internal object HyperBle {
     }
     val rows = MutableStateFlow<List<Row>>(emptyList())
     val selected = MutableStateFlow(0)
+    val linked = MutableStateFlow(0)
+    val cpuHeld = MutableStateFlow(false)
+    val darkPackets = MutableStateFlow(0)
+    private val sources = WearSources()
+    @Synchronized fun needsCpu() = auto.value && route != null && route == armedRoute
+    @Synchronized fun link(id: Int) {
+        linked.value = id
+        reset()
+        report(if (id == 0) "Второй сигнал отключён" else "Два сигнала · надень оба наушника")
+    }
     val auto = MutableStateFlow(false)
     val notify = MutableStateFlow(false)
     val recording = MutableStateFlow(false)
@@ -48,6 +58,7 @@ internal object HyperBle {
     val scan = MutableStateFlow("Ожидание запуска BLE")
     val timing = MutableStateFlow("")
     private var command = 0L
+    private var lastWear = -1L
     private var lastPacket = -1L
     private const val NOTICE = 36201
     private fun report(message: String) {
@@ -57,11 +68,13 @@ internal object HyperBle {
     private fun reset() {
         command++
         pause.clear()
+        sources.clear()
         gate.reset()
     }
     @Synchronized fun route(address: String?) {
         if (route == address) return
         routeSince = SystemClock.elapsedRealtime()
+        linked.value = 0
         route = address
         if (!auto.value) return
         reset()
@@ -77,6 +90,7 @@ internal object HyperBle {
     }
     @Synchronized fun arm(enable: Boolean) {
         reset()
+        darkPackets.value = 0
         cycles = 0
         armedRoute = if (enable) route else null
         auto.value = enable && route != null && selected.value != 0
@@ -94,6 +108,7 @@ internal object HyperBle {
         manualStatus.value = ""
         changes.clear()
         switches = 0
+        linked.value = 0
         selected.value = id
         notifications(c,false)
     }
@@ -148,7 +163,7 @@ internal object HyperBle {
         scan.value = "Получен сигнал $name"
         val key = "$model/$address"
         if (key !in tracks && tracks.size >= 16) {
-            val old = tracks.entries.firstOrNull { it.value.id != selected.value } ?: return
+            val old = tracks.entries.firstOrNull { it.value.id != selected.value && it.value.id != linked.value } ?: return
             tracks.remove(old.key)
         }
         val candidateTrack = tracks.getOrPut(key) { Track(++sequence) }
@@ -156,12 +171,16 @@ internal object HyperBle {
         val prior = tracks.entries.find { it.value.id == selected.value }
         val old = prior?.value?.row
         val first = candidateTrack.row
+        val partner = tracks.values.find { it.id == linked.value }
+        if (partner != null && old != null && at-partner.last > 15000 && at-old.time <= 15000 &&
+            candidateTrack !== partner) link(0)
         val late = old != null && at-old.time > 45000
         val delta = if (late) 10 else 14
         val ready = old != null && candidateTrack.id != old.id &&
             candidateTrack.window.ready(at, old.time)
         // A matching broadcast is a heuristic, never proof of identity.
         if (auto.value && route != null && armedRoute == route && newest &&
+            (linked.value == 0 || (old != null && at-old.time > 15000)) &&
             prior != null && old != null && first != null && old.id != first.id &&
             old.model == name && old.time >= routeSince && now-at <= 3000 &&
             ready && first.time > old.time &&
@@ -180,6 +199,7 @@ internal object HyperBle {
             val hi = byte(6) shr 4
             if (lo <= 10 && hi <= 10 && matches(lo*10,hi*10) &&
                 matches(first.left?.value,first.right?.value)) {
+                if (linked.value != 0) link(0)
                 if (late) {
                     reset()
                     report("Сигнал восстановлен · жду оба наушника")
@@ -232,10 +252,12 @@ internal object HyperBle {
             case,lid,ears,(prev?.count ?: 0)+1)
         tr.row = row
         rows.value = tracks.values.mapNotNull { it.row }.sortedByDescending { it.rssi }
-        if (selected.value != tr.id) return
+        if (selected.value != tr.id && linked.value != tr.id) return
+        if (newest && auto.value && !c.getSystemService(android.os.PowerManager::class.java).isInteractive)
+            darkPackets.value++
         if (prev?.ears != ears || changes.isEmpty()) {
             if (changes.size >= 5) changes.removeFirst()
-            val item = "${ears.replace(" + ","")} (${status.toString(16)}${if (!newest) "*" else if (now-at>3000) "!" else ""})"
+            val item = "#${tr.id} ${ears.replace(" + ","")} (${status.toString(16)}${if (!newest) "*" else if (now-at>3000) "!" else ""})"
             changes.addLast(item)
             ConnectionTrace.add("Wear #${tr.id} $item age=${now-at} ms")
         }
@@ -245,16 +267,18 @@ internal object HyperBle {
             if (notify.value) notifications(c,false)
             return
         }
-        if (notify.value) runCatching { notice(c,row) }
-        val interval = if (lastPacket < 0) "—" else "${at-lastPacket} мс"
-        lastPacket = at
+        if (notify.value && selected.value == tr.id) runCatching { notice(c,row) }
+        val interval = if (lastPacket < 0 || at < lastPacket) "—" else "${at-lastPacket} мс"
+        lastPacket = maxOf(lastPacket,at)
         timing.value = "Интервал $interval · доставка ${now-at} мс · ${if (direct) "прямой" else "пачка $batchSize"} · циклов $cycles · смен адреса $switches\nВ ушах: ${changes.joinToString(" → ")}"
         if (!auto.value || route == null || route != armedRoute) return
         if (now-at > 3000) {
             report("Устаревший пакет: ${now-at} мс")
             return
         }
-        val bothWorn = ears == "L + R"
+        if (at < lastWear) return
+        lastWear = at
+        val bothWorn = sources.update(tr.id, ears == "L + R")
         if (HyperBle.status.value.startsWith("Сигнал восстановлен") || HyperBle.status.value.startsWith("Устаревший пакет") ||
             HyperBle.status.value == "Переход устарел") {
             report(if (bothWorn) "Готово · оба в ушах" else "Свежий сигнал · $ears")

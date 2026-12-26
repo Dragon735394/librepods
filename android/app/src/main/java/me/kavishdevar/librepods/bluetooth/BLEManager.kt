@@ -165,11 +165,35 @@ class BLEManager(private val context: Context) {
         }
     }
 
+    private val power by lazy { context.getSystemService(android.os.PowerManager::class.java) }
+    private var cpu: android.os.PowerManager.WakeLock? = null
+    private var renewAt = 0L
+    @Synchronized private fun keepCpu(enable: Boolean) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        try {
+            if (!enable) {
+                cpu?.let { if (it.isHeld) it.release() }
+                cpu = null
+            } else if (cpu?.isHeld != true || now >= renewAt) {
+                val lock = cpu ?: power.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK,
+                    "LibrePods:Wear").apply { setReferenceCounted(false) }
+                cpu = lock
+                lock.acquire(120000L)
+                renewAt = now + 60000L
+            }
+            HyperBle.cpuHeld.value = cpu?.isHeld == true
+        } catch (e: RuntimeException) {
+            HyperBle.cpuHeld.value = false
+            ConnectionTrace.add("Power: ${e.javaClass.simpleName}")
+        }
+    }
+
     private val flushTask = object : Runnable {
         @SuppressLint("MissingPermission")
         override fun run() {
             val callback = mScanCallback ?: return
             val scanner = mBluetoothLeScanner ?: return
+            keepCpu(HyperBle.needsCpu())
             liveScan(HyperBle.auto.value)
             if (HyperBle.auto.value) {
                 try {
@@ -179,7 +203,7 @@ class BLEManager(private val context: Context) {
                     // Keep watching for automation shutdown.
                 }
             }
-            if (callback === mScanCallback) cleanupHandler.postDelayed(this, 750L)
+            if (callback === mScanCallback) cleanupHandler.postDelayed(this, if (HyperBle.auto.value) 350L else 1000L)
         }
     }
 
@@ -193,6 +217,7 @@ class BLEManager(private val context: Context) {
         if (now-lastStart < 12000L) return
         cleanupHandler.removeCallbacks(flushTask)
         liveScan(false)
+        keepCpu(false)
         lastStart = now
         HyperBle.scan.value = "BLE · запуск сканера"
         cleanupHandler.removeCallbacks(cleanupRunnable)
@@ -260,6 +285,7 @@ class BLEManager(private val context: Context) {
                 override fun onScanFailed(errorCode: Int) {
                     if (this !== mScanCallback) return
                     liveScan(false)
+        keepCpu(false)
                     cleanupHandler.removeCallbacks(flushTask)
                     HyperBle.scan.value = "Ошибка BLE: $errorCode"
                     ConnectionTrace.add("BLE scan failed: $errorCode")
@@ -289,6 +315,7 @@ class BLEManager(private val context: Context) {
     @SuppressLint("MissingPermission")
     @Synchronized fun stopScanning() {
         liveScan(false)
+        keepCpu(false)
         cleanupHandler.removeCallbacks(flushTask)
         try {
             if (mBluetoothLeScanner != null && mScanCallback != null) {

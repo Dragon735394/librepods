@@ -79,7 +79,16 @@ internal class CandidateWindow {
         last = at
         count++
         val late = at-old > 45000
-        return at-old >= 6000 && count >= (if (late) 3 else 2) &&
+        return at-old >= 2200 && count >= (if (late) 3 else 2) &&
             at-start >= (if (late) 1000 else 150)
+    }
+}
+
+internal class WearSources {
+    private val missing = mutableSetOf<Int>()
+    fun clear() = missing.clear()
+    fun update(id: Int, both: Boolean): Boolean {
+        if (both) missing.remove(id) else missing.add(id)
+        return missing.isEmpty()
     }
 }

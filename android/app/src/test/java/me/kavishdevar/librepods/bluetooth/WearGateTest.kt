@@ -4,6 +4,19 @@ import org.junit.Test
 import org.junit.Assert.*
 
 class WearGateTest {
+    @Test fun independentWearSources() {
+        val s = WearSources()
+        for (id in listOf(1,2)) {
+            assertFalse(s.update(id,false))
+            assertFalse(s.update(3-id,true))
+            assertTrue(s.update(id,true))
+        }
+    }
+    @Test fun fasterSwitch() {
+        val w = CandidateWindow()
+        assertFalse(w.ready(500,0))
+        assertTrue(w.ready(2400,0))
+    }
     @Test fun eitherEarRemoved() {
         for (flags in listOf(0,32,64,96)) {
             val gate = WearGate()
