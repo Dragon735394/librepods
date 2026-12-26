@@ -122,17 +122,61 @@ class BLEManager(private val context: Context) {
         }
     }
 
+    private var liveFilter: ScanFilter? = null
+    private var liveCallback: ScanCallback? = null
+    private var liveAttempted = false
+
+    @SuppressLint("MissingPermission")
+    @Synchronized private fun liveScan(enable: Boolean) {
+        if (!enable) {
+            val old = liveCallback
+            liveCallback = null
+            liveAttempted = false
+            if (old != null) runCatching { mBluetoothLeScanner?.stopScan(old) }
+            return
+        }
+        if (liveAttempted || mScanCallback == null) return
+        val scanner = mBluetoothLeScanner ?: return
+        val filter = liveFilter ?: return
+        liveAttempted = true
+        val listener = object : ScanCallback() {
+            override fun onScanResult(callbackType: Int, result: ScanResult) {
+                if (this !== liveCallback || !HyperBle.auto.value) return
+                val data = result.scanRecord?.getManufacturerSpecificData(76) ?: return
+                try {
+                    HyperBle.receive(context, result.device.address, data, result.rssi,
+                        result.timestampNanos / 1000000L, direct = true)
+                } catch (e: SecurityException) {
+                    ConnectionTrace.add("BLE live permission denied")
+                }
+            }
+            override fun onScanFailed(errorCode: Int) {
+                if (this === liveCallback) ConnectionTrace.add("BLE live failed: $errorCode")
+            }
+        }
+        liveCallback = listener
+        try {
+            scanner.startScan(listOf(filter), ScanSettings.Builder()
+                .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+                .setReportDelay(0L).build(), listener)
+            ConnectionTrace.add("BLE live requested alongside batch scan")
+        } catch (e: RuntimeException) {
+            ConnectionTrace.add("BLE live unavailable: ${e.javaClass.simpleName}")
+        }
+    }
+
     private val flushTask = object : Runnable {
         @SuppressLint("MissingPermission")
         override fun run() {
             val callback = mScanCallback ?: return
             val scanner = mBluetoothLeScanner ?: return
+            liveScan(HyperBle.auto.value)
             if (HyperBle.auto.value) {
                 try {
                     scanner.flushPendingScanResults(callback)
                 } catch (e: RuntimeException) {
                     ConnectionTrace.add("BLE flush failed: ${e.javaClass.simpleName}")
-                    return // Standard batch delivery remains active.
+                    // Keep watching for automation shutdown.
                 }
             }
             if (callback === mScanCallback) cleanupHandler.postDelayed(this, 750L)
@@ -148,6 +192,7 @@ class BLEManager(private val context: Context) {
         val now = android.os.SystemClock.elapsedRealtime()
         if (now-lastStart < 12000L) return
         cleanupHandler.removeCallbacks(flushTask)
+        liveScan(false)
         lastStart = now
         HyperBle.scan.value = "BLE · запуск сканера"
         cleanupHandler.removeCallbacks(cleanupRunnable)
@@ -197,6 +242,7 @@ class BLEManager(private val context: Context) {
                 .setManufacturerData(76, manufacturerData, manufacturerDataMask)
                 .build()
 
+            liveFilter = scanFilter
             mScanCallback = object : ScanCallback() {
                 override fun onScanResult(callbackType: Int, result: ScanResult) {
                     processScanResult(result)
@@ -213,6 +259,7 @@ class BLEManager(private val context: Context) {
 
                 override fun onScanFailed(errorCode: Int) {
                     if (this !== mScanCallback) return
+                    liveScan(false)
                     cleanupHandler.removeCallbacks(flushTask)
                     HyperBle.scan.value = "Ошибка BLE: $errorCode"
                     ConnectionTrace.add("BLE scan failed: $errorCode")
@@ -241,6 +288,7 @@ class BLEManager(private val context: Context) {
 
     @SuppressLint("MissingPermission")
     @Synchronized fun stopScanning() {
+        liveScan(false)
         cleanupHandler.removeCallbacks(flushTask)
         try {
             if (mBluetoothLeScanner != null && mScanCallback != null) {

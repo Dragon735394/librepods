@@ -4,6 +4,18 @@ import org.junit.Test
 import org.junit.Assert.*
 
 class WearGateTest {
+    @Test fun repeatedCyclesWithLatePlayConfirmation() {
+        val gate = WearGate()
+        gate.reset(true)
+        repeat(10) {
+            val ticket = gate.observe(false)!!
+            gate.playbackConfirmed()
+            assertEquals(false, gate.settle(ticket))
+            assertEquals(true, gate.settle(gate.observe(true)!!))
+            gate.playbackConfirmed()
+            assertNull(gate.observe(true))
+        }
+    }
     @Test fun sparseReports() {
         val g = WearGate()
         assertNull(g.observe(true))

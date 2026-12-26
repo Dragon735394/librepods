@@ -11,6 +11,10 @@ internal class WearGate {
         pending = null
         generation++
     }
+    fun playbackConfirmed() {
+        // A removal may already have arrived during playback verification.
+        if (pending == null) reset(true)
+    }
     fun observe(both: Boolean): Long? {
         if (baseline == null || baseline == both) {
             reset(both)

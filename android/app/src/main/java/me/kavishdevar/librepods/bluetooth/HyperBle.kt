@@ -30,6 +30,7 @@ internal object HyperBle {
     private val tracks = linkedMapOf<String, Track>()
     private val log = ArrayDeque<String>()
     private var routeSince = 0L
+    private var cycles = 0
     private var switches = 0
     private var sequence = 0
     private var start = 0L
@@ -74,6 +75,7 @@ internal object HyperBle {
     }
     @Synchronized fun arm(enable: Boolean) {
         reset()
+        cycles = 0
         armedRoute = if (enable) route else null
         auto.value = enable && route != null && selected.value != 0
         if (auto.value) {
@@ -123,7 +125,7 @@ internal object HyperBle {
             ",TRACE,,,,," + it.replace(',', ' ')
         }
 
-    @Synchronized fun receive(c: Context, address: String, data: ByteArray, signal: Int, at: Long, batchSize: Int = 1, newest: Boolean = true) {
+    @Synchronized fun receive(c: Context, address: String, data: ByteArray, signal: Int, at: Long, batchSize: Int = 1, newest: Boolean = true, direct: Boolean = false) {
         if (data.size < 27 || data[0].toInt()!=7 || data[1].toInt()!=25) return
         fun byte(i: Int) = data[i].toInt() and 255
         val model = (byte(3) shl 8) or byte(4)
@@ -237,7 +239,7 @@ internal object HyperBle {
         if (notify.value) runCatching { notice(c,row) }
         val interval = if (lastPacket < 0) "—" else "${at-lastPacket} мс"
         lastPacket = at
-        timing.value = "Интервал $interval · доставка ${now-at} мс · в пачке $batchSize · смен адреса $switches"
+        timing.value = "Интервал $interval · доставка ${now-at} мс · ${if (direct) "прямой" else "пачка $batchSize"} · циклов $cycles · смен адреса $switches"
         if (!auto.value || route == null || route != armedRoute) return
         if (now-at > 3000) {
             report("Устаревший пакет: ${now-at} мс")
@@ -250,7 +252,7 @@ internal object HyperBle {
         }
         val ticket = gate.observe(bothWorn)
         if (ticket != null) {
-            val wait = if (bothWorn) 650L else 350L
+            val wait = if (bothWorn) 400L else 220L
             ConnectionTrace.add("Wear transition: $ears, delay ${wait}ms")
             handler.postDelayed({ settle(c.applicationContext, ticket, at) }, wait)
         } else if (bothWorn && gate.baseline == true &&
@@ -341,6 +343,12 @@ internal object HyperBle {
                             val time = SystemClock.elapsedRealtime()
                             val ok = if (!play && !test) pause.check(time,active) else active == play
                             when {
+                                ok && play && !test -> {
+                                    pause.clear()
+                                    gate.playbackConfirmed()
+                                    cycles++
+                                    result("Цикл $cycles завершён · готов к следующей паузе")
+                                }
                                 ok -> result(if (!test && !play) "Автопауза · жду L + R до 30 с"
                                     else "$label · аудио в ожидаемом состоянии")
                                 step < 6 -> verify(step+1)
