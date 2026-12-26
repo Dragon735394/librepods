@@ -1,13 +1,13 @@
-# LibrePods H3 · HyperOS
+# LibrePods H3.1 · HyperOS
 
-Use only the signed **LibrePods-HyperOS-H3** artifact. The build job's inputs
-carry ephemeral certificates. H3 updates the installed H2 package in place.
-The stock full screen remains active when AACP connects. The H3 dashboard
+Use only the signed **LibrePods-HyperOS-H3.1** artifact. The build job's inputs
+carry ephemeral certificates. H3.1 updates the installed H3 package in place.
+The stock full screen remains active when AACP connects. The H3.1 dashboard
 replaces the disconnected screen for devices that used the compatibility bypass.
 
 ## BLE test on the phone
 
-- Open the case nearby. H3 accepts Apple proximity frames for 3620 and 3020.
+- Open the case nearby. H3.1 accepts Apple proximity frames for 3620 and 3020.
   The only nearby source previews automatically. Choose a source manually for
   notifications, playback or recording. IDs identify temporary broadcasts,
   not verified ownership. When an address changes, select the source again.
@@ -16,7 +16,7 @@ replaces the disconnected screen for devices that used the compatibility bypass.
   with its age. Two agreeing readings with case context establish a new case
   level. A dash for the lid means no reliable case information.
 - Playback control defaults off. Enable only on your own source and audio route.
-  Start with both earbuds worn. Three samples confirm a change. Resume requires
+  Test the player first using the manual pause button. Start with both earbuds worn. A stable change triggers a timer (350 ms for removal, 650 ms for return). A contradictory packet cancels the pending action. Gaps alone no longer disarm playback. Resume requires
   a recent app pause request (30 seconds). It cannot prove which player received
   the command or distinguish every manual intervention.
 - Select one source and use Troubleshooting to start recording. Tap action
@@ -29,7 +29,7 @@ replaces the disconnected screen for devices that used the compatibility bypass.
 ## Update process
 
 Review the source and run the existing Android workflow (do not reset its
-run counter). H3 uses 200000000 + 2 * run number + 1. Keep the previous signed
+run counter). H3.1 uses 200000000 + 2 * run number + 1. Keep the previous signed
 APK outside the checkout. Sign input-1.apk using bash tools/sign-hyperos.sh
 with arguments input, new output and previous signed APK. KEY_DIR points to
 the protected private signing folder. APKSIGNER_JAR and AAPT2 point to Build
